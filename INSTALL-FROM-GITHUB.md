@@ -10,25 +10,25 @@
 
 Открой указанную ссылку, проверь владельца и имя репозитория, сохрани тег выбранного релиза. В **Assets** возьми установочный ZIP с именем `AI-BRoll-Assistant-Windows-*.zip` и `SHA256.txt` именно из этого релиза. Вариант `Source code (zip)` содержит снимок репозитория и для установки не подходит.
 
-- Если на компьютере уже есть GitHub CLI и выполнен вход с доступом к репозиторию, используй команды ниже. `gh release view` без тега находит последний релиз. Скачивание по обнаруженному тегу удерживает ZIP и SHA-256 в одном выпуске.
-- Если `gh` отсутствует или в нём нет доступа, используй браузер с GitHub-аккаунтом монтажёра. Открой тот же релиз и скачай оба файла из **Assets**. Уточни, в какой локальной папке они появились, если браузер требует ручного выбора места.
-- Если GitHub требует авторизацию или открывает 404, дай монтажёру войти в свой GitHub и проверь доступ к приватному репозиторию. Если приглашения ещё нет, сообщи об этом. Пароли и токены в чат не нужны.
+ZIP и контрольная сумма доступны без аккаунта GitHub. В PowerShell можно скачать их без браузера. Если GitHub API недоступен, открой релиз в браузере и скачай оба файла из **Assets**.
 
 ```powershell
 $repo = 'Erosha103/ai-broll-assistant-releases'
-$releaseJson = gh release view --repo $repo --json tagName,assets,isDraft,isPrerelease
-if ($LASTEXITCODE -ne 0) { throw 'Не удалось прочитать релиз GitHub. Проверьте вход и доступ к репозиторию.' }
-$release = $releaseJson | ConvertFrom-Json
+$release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ Accept = 'application/vnd.github+json' } -ErrorAction Stop
 $zipAssets = @($release.assets | Where-Object { $_.name -cmatch '^AI-BRoll-Assistant-Windows-[A-Za-z0-9_.-]+\.zip$' })
 $checksums = @($release.assets | Where-Object { $_.name -ceq 'SHA256.txt' })
-if (-not $release.tagName -or $release.isDraft -or $release.isPrerelease -or $zipAssets.Count -ne 1 -or $checksums.Count -ne 1) {
+if (-not $release.tag_name -or $release.draft -or $release.prerelease -or $zipAssets.Count -ne 1 -or $checksums.Count -ne 1) {
     throw 'В опубликованном релизе не найден однозначный установочный ZIP и SHA256.txt.'
 }
 $downloadDir = Join-Path ([IO.Path]::GetTempPath()) ('AI-BRoll-Release-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $downloadDir | Out-Null
 $zipName = $zipAssets[0].name
-gh release download $release.tagName --repo $repo --pattern $zipName --pattern 'SHA256.txt' --dir $downloadDir
-if ($LASTEXITCODE -ne 0) { throw 'Не удалось скачать файлы релиза GitHub.' }
+foreach ($asset in @($zipAssets[0], $checksums[0])) {
+    if (-not $asset.browser_download_url.StartsWith("https://github.com/$repo/releases/download/")) {
+        throw 'GitHub вернул неожиданный адрес скачивания.'
+    }
+    Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile (Join-Path $downloadDir $asset.name) -ErrorAction Stop
+}
 ```
 
 ## 2. Проверь ZIP и распакуй
