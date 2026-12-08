@@ -1,2 +1,9 @@
-# ai-broll-assistant-releases
-Сборки AI B-Roll Assistant для монтажёров на Windows и инструкции для After Effects.
+# AI B-Roll Assistant для Windows
+
+[Скачать последнюю сборку](https://github.com/Erosha103/ai-broll-assistant-releases/releases/latest)
+
+В разделе **Assets** скачайте установочный ZIP, `PROMPT-FOR-CODEX.txt` и `INSTALL-RU.md`. Откройте распакованную папку в Codex и вставьте текст промпта.
+
+Установщик проверяет точную версию вашего After Effects по `AfterFX.exe`. Если на компьютере несколько версий, укажите Codex, в какой из них монтируете. Пакет рассчитан на AE 2024–2027.
+
+Если при запуске или работе возникнет ошибка, выгрузите TXT из **Подключение → Журнал работы** и передайте его напрямую тому, кто поддерживает плагин.
