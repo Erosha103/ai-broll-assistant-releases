@@ -1,0 +1,14 @@
+{
+  "name": "ai-broll-assistant-helper",
+  "version": "0.5.1",
+  "private": true,
+  "description": "Local Magnific, speech alignment, and guarded Codex B-roll planning helper for the After Effects CEP panel",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

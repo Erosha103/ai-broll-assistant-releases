@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-broll-assistant.local/schemas/context-snapshot-1.0.json",
+  "title": "AI B-Roll Assistant local ContextSnapshot 1.0",
+  "description": "Local-only snapshot. projectFile and sourcePath must be removed before sending data to Codex.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "jobId", "target", "composition", "selectedLayer", "layers", "markers", "stateToken", "segments", "frames", "compositionFingerprint", "alignmentFingerprint", "snapshotFingerprint"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "jobId": { "type": "string", "minLength": 8, "maxLength": 128 },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectFile", "compositionId", "layerId", "sourceItemId"],
+      "properties": {
+        "projectFile": { "type": "string", "minLength": 1 },
+        "compositionId": { "type": "integer", "minimum": 1 },
+        "layerId": { "type": "integer", "minimum": 1 },
+        "sourceItemId": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "composition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["itemId", "name", "projectFile", "width", "height", "durationSeconds", "frameDuration", "displayStartTime", "displayStartFrame", "dropFrame"],
+      "properties": {
+        "itemId": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "projectFile": { "type": "string", "minLength": 1 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "durationSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "frameDuration": { "type": "number", "exclusiveMinimum": 0 },
+        "pixelAspect": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "workAreaStart": { "type": ["number", "null"] },
+        "workAreaDuration": { "type": ["number", "null"] },
+        "displayStartTime": { "type": "number" },
+        "displayStartFrame": { "type": ["integer", "null"] },
+        "dropFrame": { "type": "boolean" }
+      }
+    },
+    "selectedLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "index", "name", "sourceItemId", "sourceName", "sourcePath", "startTime", "inPoint", "outPoint", "stretch", "timeRemapEnabled", "audioEnabled", "enabled"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "index": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "sourceItemId": { "type": "integer", "minimum": 1 },
+        "sourceName": { "type": "string", "minLength": 1 },
+        "sourcePath": { "type": "string", "minLength": 1 },
+        "sourceDurationSeconds": { "type": ["number", "null"] },
+        "sourceType": { "type": ["string", "null"] },
+        "sourceHasVideo": { "type": "boolean" },
+        "sourceHasAudio": { "type": "boolean" },
+        "hasAudio": { "type": "boolean" },
+        "useProxy": { "type": "boolean" },
+        "sourceLoop": { "type": ["number", "null"] },
+        "startTime": { "type": "number" },
+        "inPoint": { "type": "number" },
+        "outPoint": { "type": "number" },
+        "stretch": { "type": "number", "exclusiveMinimum": 0 },
+        "timeRemapEnabled": { "type": "boolean" },
+        "audioEnabled": { "type": "boolean" },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "layers": { "type": "array", "minItems": 1, "maxItems": 2000, "items": { "type": "object" } },
+    "markers": { "type": "array", "maxItems": 2000, "items": { "type": "object" } },
+    "stateToken": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "segments": {
+      "type": "array", "minItems": 1, "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["segmentId", "text", "startSeconds", "endSeconds"],
+        "properties": {
+          "segmentId": { "type": "string", "pattern": "^seg_[0-9]{3,}$" },
+          "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+          "startSeconds": { "type": "number", "minimum": 0 },
+          "endSeconds": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      }
+    },
+    "frames": {
+      "type": "array", "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "compositionSeconds", "description"],
+        "properties": {
+          "kind": { "enum": ["sourceFrame", "compositionPreview"] },
+          "compositionSeconds": { "type": "number", "minimum": 0 },
+          "sourceSeconds": { "type": "number", "minimum": 0 },
+          "description": { "type": "string", "maxLength": 500 }
+        }
+      }
+    },
+    "compositionFingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "alignmentFingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "snapshotFingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

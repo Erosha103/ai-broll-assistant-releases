@@ -1,0 +1,2 @@
+# Preserve source bytes across Windows/Linux clones and source inventories.
+* -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

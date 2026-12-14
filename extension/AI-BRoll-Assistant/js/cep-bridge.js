@@ -1,0 +1,272 @@
+/* global window */
+(function (global) {
+    "use strict";
+
+    var HOST_METHODS = {
+        getSelectedSpeechLayer: true,
+        getSpeechWorkspaceContext: true,
+        getSpeechSourceContext: true,
+        getSpeechSpeedContext: true,
+        getSpeechSpeedUndoContext: true,
+        applySpeechSpeed: true,
+        undoSpeechSpeed: true,
+        captionInventory: true,
+        captionFonts: true,
+        captionLetterStyle: true,
+        captionBatch: true,
+        motionContext: true,
+        motionApply: true,
+        motionInspect: true,
+        motionReplace: true,
+        motionUndo: true,
+        motionFrames: true,
+        motionAudit: true,
+        motionRepair: true,
+        motionFinishReview: true,
+        referenceReconstruct: true,
+        motionStyleTestTarget: true,
+        referenceFileDialog: true,
+        getCodexContext: true,
+        getBrollContext: true,
+        readPriorBrollCommands: true,
+        readPlannedVideo: true,
+        applyPlannedVideo: true,
+        readPlannedImage: true,
+        applyPlannedImage: true,
+        removePlannedBroll: true,
+        applyWebScene: true,
+        readWebScene: true,
+        updateWebSceneMotion: true,
+        extendPlannedVideo: true,
+        seekBroll: true,
+        chooseSpeechSaveFile: true
+    };
+
+    function quoteArgument(value) {
+        // JSON strings are valid ExtendScript string literals. Escape line separators
+        // as well because older ExtendScript parsers treat them as line endings.
+        return JSON.stringify(String(value))
+            .replace(/\u2028/g, "\\u2028")
+            .replace(/\u2029/g, "\\u2029");
+    }
+
+    function hostError(message, code) {
+        var error = new Error(message);
+        error.code = code || "HOST_ERROR";
+        return error;
+    }
+
+    var RETRY_EMPTY_READ = {
+        getSelectedSpeechLayer: true, getSpeechWorkspaceContext: true,
+        getSpeechSourceContext: true, getBrollContext: true
+    };
+
+    function call(method, args, timeoutMs, retried) {
+        if (!HOST_METHODS[method]) {
+            return Promise.reject(hostError("Неизвестная команда After Effects.", "BAD_METHOD"));
+        }
+        if (!global.__adobe_cep__ || typeof global.__adobe_cep__.evalScript !== "function") {
+            return Promise.reject(hostError("Панель не подключена к After Effects. Откройте её через Window → Extensions.", "NO_CEP"));
+        }
+
+        var values = args || [];
+        var script = "$.aiBroll." + method + "(" + values.map(quoteArgument).join(",") + ")";
+
+        return new Promise(function (resolve, reject) {
+            var finished = false;
+            var timer = global.setTimeout(function () {
+                if (!finished) {
+                    finished = true;
+                    if (global.AIBrollDiagnostics && method !== "getSelectedSpeechLayer" && method !== "getSpeechWorkspaceContext" &&
+                            method !== "getSpeechSpeedContext" && method !== "getSpeechSpeedUndoContext") {
+                        global.AIBrollDiagnostics.write("host_error", "unknown", { code: "HOST_TIMEOUT" });
+                    }
+                    reject(hostError("After Effects не ответил на команду. Проверьте активную композицию.", "HOST_TIMEOUT"));
+                }
+            }, timeoutMs || 30000);
+
+            try {
+                global.__adobe_cep__.evalScript(script, function (raw) {
+                    if (finished) { return; }
+                    finished = true;
+                    global.clearTimeout(timer);
+                    if (!raw || (typeof raw === "string" && !raw.trim())) {
+                        if (!retried && RETRY_EMPTY_READ[method]) {
+                            global.setTimeout(function () { call(method, args, timeoutMs, true).then(resolve, reject); }, 150);
+                            return;
+                        }
+                        if (global.AIBrollDiagnostics) global.AIBrollDiagnostics.write("host_error", "unknown", { code: "HOST_EMPTY_RESPONSE" });
+                        reject(hostError(RETRY_EMPTY_READ[method]
+                            ? "After Effects не вернул данные композиции. Проверьте, что она открыта, и повторите чтение."
+                            : "AE вернул пустой ответ CEP. Проверьте результат команды в композиции перед повтором.", "HOST_EMPTY_RESPONSE"));
+                        return;
+                    }
+                    if (raw === "EvalScript error." || raw === "undefined") {
+                        reject(hostError("After Effects не смог выполнить команду панели. Проверьте host.jsx и журнал CEP.", "EVAL_SCRIPT"));
+                        return;
+                    }
+                    try {
+                        var response = JSON.parse(raw);
+                        if (!response || response.ok !== true) {
+                            var detail = response && response.error;
+                            reject(hostError(
+                                detail && detail.message ? detail.message : "Команда After Effects завершилась с ошибкой.",
+                                detail && detail.code ? detail.code : "HOST_ERROR"
+                            ));
+                            return;
+                        }
+                        resolve(response);
+                    } catch (error) {
+                        reject(hostError("Непонятный ответ от After Effects: " + String(raw).slice(0, 120), "BAD_HOST_RESPONSE"));
+                    }
+                });
+            } catch (error) {
+                if (!finished) {
+                    finished = true;
+                    global.clearTimeout(timer);
+                    reject(hostError("Не удалось обратиться к After Effects: " + error.message, "HOST_BRIDGE"));
+                }
+            }
+        });
+    }
+
+    function webArguments(command) {
+        var m = command.manifest;
+        var h = m.highlight;
+        var nativeMotion = m.nativeMotion && m.nativeMotion.version === "1.0" && m.nativeMotion.interpolation === "smoothstep";
+        var keys = nativeMotion ? m.nativeMotion.keys : m.motionKeys;
+        var args = [command.targetCompId, command.targetProjectFile, command.targetLayerId,
+            command.expectedStateToken || "", m.asset.path, m.startFrame, m.endFrame,
+            m.commandId, m.sceneId, m.asset.width, m.asset.height,
+            m.placement.x, m.placement.y, m.placement.width, m.placement.height,
+            keys.map(function (key) { return [key.frame, key.position[0], key.position[1], key.scale[0], key.scale[1]].join(","); }).join(";"),
+            h ? h.style : "none", h ? h.frame : 0,
+            h ? h.rects.map(function (r) { return [r.x, r.y, r.width, r.height].join(","); }).join(";") : "",
+            h ? h.color.join(",") : "1,0.72,0.08", h ? h.strokeWidth : 2, h ? h.fillOpacity : 18];
+        if (nativeMotion || (h && h.animation && h.animation.kind === "native_reveal")) {
+            args.push(h && h.animation && h.animation.kind === "native_reveal" ? h.animation.durationFrames : 0);
+            args.push(nativeMotion ? "smoothstep" : "linear");
+        }
+        return args;
+    }
+
+    global.AIBrollCEP = {
+        available: function () {
+            return !!(global.__adobe_cep__ && typeof global.__adobe_cep__.evalScript === "function");
+        },
+        getSelectedSpeechLayer: function () { return call("getSelectedSpeechLayer", []); },
+        getSpeechSpeedContext: function () { return call("getSpeechSpeedContext", []); },
+        getSpeechSpeedUndoContext: function () { return call("getSpeechSpeedUndoContext", []); },
+        applySpeechSpeed: function (stamp, take) {
+            return call("applySpeechSpeed", [stamp, take.rate, take.path, take.id, take.duration], 60000);
+        },
+        undoSpeechSpeed: function (stamp) { return call("undoSpeechSpeed", [stamp], 60000); },
+        getSpeechWorkspaceContext: function () { return call("getSpeechWorkspaceContext", []); },
+        getSpeechSourceContext: function (compId, projectFile, layerId) {
+            return call("getSpeechSourceContext", [compId, projectFile, layerId]);
+        },
+        captionInventory: function () { return call("captionInventory", []); },
+        motionContext: function (options) { return call("motionContext", options ? [JSON.stringify(options)] : []); },
+        motionApply: function (payload) { return call("motionApply", [JSON.stringify(payload)], 180000); },
+        motionInspect: function (payload) { return call("motionInspect", [JSON.stringify(payload)]); },
+        motionReplace: function (payload) { return call("motionReplace", [JSON.stringify(payload)], 180000); },
+        motionUndo: function (payload) { return call("motionUndo", [JSON.stringify(payload)], 120000); },
+        motionFrames: function (payload) { return call("motionFrames", [JSON.stringify(payload)], 180000); },
+        motionAudit: function (payload) { return call("motionAudit", [JSON.stringify(payload)], 120000); },
+        motionRepair: function (payload) { return call("motionRepair", [JSON.stringify(payload)], 120000); },
+        motionFinishReview: function (payload) { return call("motionFinishReview", [JSON.stringify(payload)]); },
+        referenceReconstruct: function (payload) { return call("referenceReconstruct", [JSON.stringify(payload)], 180000); },
+        captionFonts: function () { return call("captionFonts", []); },
+        captionLetterStyle: function () { return call("captionLetterStyle", []); },
+        captionBatch: function (args) { return call("captionBatch", args, args && args[2]==="replace" ? 300000 : 90000); },
+        getCodexContext: function () { return call("getCodexContext", []); },
+        getBrollContext: function (targetCompId, targetProjectFile, targetLayerId, activeOnly) {
+            return call("getBrollContext", [targetCompId, targetProjectFile, targetLayerId, activeOnly === true]);
+        },
+        readPriorBrollCommands: function (targetCompId, targetProjectFile, targetLayerId, commands) {
+            // Separate escaped string arguments, never executable JSON/eval in JSX.
+            if (!Array.isArray(commands) || !commands.length || commands.length > 100) {
+                return Promise.reject(hostError("Некорректный список прежних команд.", "INVALID_PRIOR_COMMANDS"));
+            }
+            var ids = [], paths = [];
+            for (var i = 0; i < commands.length; i += 1) {
+                var command = commands[i];
+                var file = command && command.type === "web_scene"
+                    ? command.manifest && command.manifest.asset && command.manifest.asset.path
+                    : command && command.path;
+                if (!command || !/^[A-Za-z0-9_-]{8,80}$/.test(command.commandId || "") ||
+                        typeof file !== "string" || /[\x00-\x1f\x7f]/.test(file)) {
+                    return Promise.reject(hostError("Некорректная прежняя команда вставки.", "INVALID_PRIOR_COMMANDS"));
+                }
+                ids.push(command.commandId); paths.push(file);
+            }
+            return call("readPriorBrollCommands", [targetCompId, targetProjectFile, targetLayerId,
+                ids.join("\n"), paths.join("\n")], 60000);
+        },
+        readPlannedVideo: function (command) {
+            return call("readPlannedVideo", [
+                command.targetCompId, command.targetProjectFile, command.targetLayerId,
+                command.path, command.startFrame, command.endFrame, command.commandId
+            ]);
+        },
+        removePlannedBroll: function (command) {
+            return call('removePlannedBroll', [command.targetCompId, command.targetProjectFile, command.targetLayerId,
+                command.expectedStateToken, command.commandId, command.removeLayerId, command.removeSourceItemId,
+                command.type || 'video', command.path || command.manifest && command.manifest.asset.path || '', command.removalId], 60000);
+        },
+        applyPlannedVideo: function (command) {
+            return call("applyPlannedVideo", [
+                command.targetCompId, command.targetProjectFile, command.targetLayerId,
+                command.expectedStateToken, command.path,
+                command.startFrame, command.endFrame, command.commandId,
+                command.focusX === undefined ? 0.5 : command.focusX,
+                command.focusY === undefined ? 0.5 : command.focusY
+            ], 120000);
+        },
+        applyWebScene: function (command) { return call("applyWebScene", webArguments(command), 120000); },
+        readPlannedImage: function (command) {
+            return call("readPlannedImage", [command.targetCompId, command.targetProjectFile,
+                command.targetLayerId, command.path, command.startFrame, command.endFrame,
+                command.commandId, command.expectedWidth === undefined ? 1080 : command.expectedWidth,
+                command.expectedHeight === undefined ? 1920 : command.expectedHeight]);
+        },
+        applyPlannedImage: function (command) {
+            return call("applyPlannedImage", [command.targetCompId, command.targetProjectFile,
+                command.targetLayerId, command.expectedStateToken, command.path,
+                command.startFrame, command.endFrame, command.commandId,
+                command.expectedWidth === undefined ? 1080 : command.expectedWidth,
+                command.expectedHeight === undefined ? 1920 : command.expectedHeight], 120000);
+        },
+        readWebScene: function (command) { return call("readWebScene", webArguments(command), 60000); },
+        updateWebSceneMotion: function (previousCommand, nextCommand) {
+            var previous = webArguments(previousCommand), next = webArguments(nextCommand);
+            if (previous.length !== next.length) {
+                if (previous.length === 22) previous.push(0, "linear");
+                if (next.length === 22) next.push(0, "linear");
+            }
+            return call("updateWebSceneMotion", previous.concat(next), 120000);
+        },
+        extendPlannedVideo: function (command) {
+            return call("extendPlannedVideo", [
+                command.targetCompId, command.targetProjectFile, command.targetLayerId,
+                command.expectedStateToken, command.path, command.startFrame,
+                command.oldEndFrame, command.newEndFrame, command.commandId,
+                command.nextPath, command.nextStartFrame, command.nextEndFrame,
+                command.nextCommandId
+            ], 30000);
+        },
+        seekBroll: function (targetCompId, targetProjectFile, frame) {
+            return call("seekBroll", [targetCompId, targetProjectFile, frame]);
+        },
+        chooseSpeechSaveFile: function () { return call("chooseSpeechSaveFile", []); },
+        referenceFileDialog: function (kind) { return call("referenceFileDialog", [kind], 600000); },
+        motionStyleTestTarget: function (payload) { return call("motionStyleTestTarget", [JSON.stringify(payload)]); },
+        openExternal: function (url) {
+            if (global.cep && global.cep.util && typeof global.cep.util.openURLInDefaultBrowser === "function") {
+                global.cep.util.openURLInDefaultBrowser(url);
+            } else {
+                global.open(url, "_blank");
+            }
+        }
+    };
+}(window));

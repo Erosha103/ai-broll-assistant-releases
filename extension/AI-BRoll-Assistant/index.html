@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src https: data: http://127.0.0.1:49361; media-src https: http://127.0.0.1:49361; connect-src http://127.0.0.1:49361;">
+    <title>AI B-Roll Assistant</title>
+    <link rel="stylesheet" href="./css/panel.css">
+</head>
+<body>
+    <div class="app">
+        <nav class="quickbar" aria-label="Быстрый переход по панели">
+            <button class="quickbar-progress" id="topBarProgress" type="button" aria-live="polite" aria-disabled="true">Загрузки не запущены</button>
+            <progress class="quickbar-track" id="topBarProgressTrack" max="100" value="0" aria-label="Прогресс работы" hidden></progress>
+            <span class="quickbar-connection" id="topBarConnection" role="status" aria-live="polite">Helper: подключение · Magnific: ожидает</span>
+            <div class="quickbar-links">
+                <a href="#connectionTitle">Подключение</a>
+                <a href="#speechSpeedTitle">1. Скорость</a>
+                <a href="#speechTitle">2. Речь</a>
+                <a href="#captionsTitle">3. Субтитры</a>
+                <a href="#brollPlanTitle">4. План</a>
+                <a href="#brollCards">5. Материалы</a>
+                <a href="#brollApplyTitle">6. Вставка</a>
+                <a href="#refTitle">Обучение</a>
+            </div>
+        </nav>
+        <header class="app-header">
+            <div class="brand-mark" aria-hidden="true">B</div>
+            <div>
+                <h1>AI B-Roll Assistant</h1>
+                <p>Скорость → речь → субтитры → B-roll</p>
+            </div>
+        </header>
+
+        <section class="panel-block connection" aria-labelledby="connectionTitle">
+            <div class="section-heading">
+                <h2 id="connectionTitle" tabindex="-1">Подключение</h2>
+                <span id="connectionState" class="connection-state">Не подключено</span>
+            </div>
+            <p class="hint connection-intro">Помощник подключается автоматически. Ключ Magnific достаточно сохранить один раз.</p>
+            <button id="autoConnectButton" class="button secondary" type="button">Подключить помощник</button>
+            <div class="magnific-key-box">
+                <button id="checkCodexConnection" class="button secondary" type="button" disabled>Проверить Codex</button>
+                <p id="codexConnectionStatus" class="hint" role="status" tabindex="-1">Проверка входа и безопасного запуска выполняется без анализа ролика.</p>
+            </div>
+            <div class="magnific-key-box">
+                <div class="section-heading">
+                    <label for="magnificApiKey">Ключ Magnific API</label>
+                    <span id="magnificKeyState" class="connection-state">Не проверен</span>
+                </div>
+                <div class="inline-row">
+                    <input id="magnificApiKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="Введите ключ один раз">
+                    <button id="saveMagnificKeyButton" class="button secondary" type="button" disabled>Сохранить ключ</button>
+                </div>
+                <details class="compact-details">
+                    <summary>Как хранится ключ</summary>
+                    <p class="hint">Ключ хранится зашифрованным средствами Windows в профиле текущего пользователя и не передаётся в JSX, Codex или монтажные планы. Для замены введите новый ключ.</p>
+                </details>
+            </div>
+            <details class="manual-connect">
+                <summary>Ручное подключение при ошибке запуска</summary>
+                <label for="sessionCode">Временный код помощника</label>
+                <div class="inline-row">
+                    <input id="sessionCode" type="password" autocomplete="off" spellcheck="false" placeholder="Код из окна помощника">
+                    <button id="connectButton" class="button secondary" type="button">Подключить</button>
+                </div>
+            </details>
+            <details class="compact-details diagnostics-settings">
+                <summary>Журнал работы</summary>
+                <p class="hint">В один файл за выбранный период входят журналы панели и Helper, отчёты установки и сохранённые отчёты Codex с патчами.</p>
+                <button id="diagnosticsFolder" class="button secondary" type="button" disabled>Открыть папку диагностики</button>
+                <div class="broll-time-fields">
+                    <label>С даты <input id="diagnosticsFrom" type="date"></label>
+                    <label>По дату <input id="diagnosticsTo" type="date"></label>
+                    <label>С времени (чч:мм) <input id="diagnosticsFromTime" type="text" maxlength="5" placeholder="00:00" aria-label="Время начала"></label>
+                    <label>По время (чч:мм) <input id="diagnosticsToTime" type="text" maxlength="5" placeholder="23:59" aria-label="Время окончания"></label>
+                </div>
+                <label>Формат выгрузки <select id="diagnosticsFormat"><option value="txt">TXT · один текстовый отчёт</option><option value="zip">ZIP · исходные файлы</option></select></label>
+                <div class="diagnostics-actions">
+                    <button id="diagnosticsExport" class="button primary" type="button" disabled>Выгрузить логи</button>
+                    <button id="diagnosticsClear" class="button secondary" type="button" disabled>Очистить журналы за дни</button>
+                </div>
+                <p id="diagnosticsStatus" class="hint" role="status">Журналы панели и Helper хранятся 7 календарных дней.</p>
+            </details>
+        </section>
+
+        <section class="panel-block speech-speed" aria-labelledby="speechSpeedTitle">
+            <div class="section-heading">
+                <h2 id="speechSpeedTitle"><span class="step-number">1</span> Скорость речи</h2>
+            </div>
+            <div class="speech-speed-controls">
+                <label for="speechSpeedRate">Скорость от исходной (×)</label>
+                <input id="speechSpeedRate" type="number" min="1" max="2" step="0.01" value="1.15" inputmode="decimal">
+                <button class="button secondary" id="speechSpeedPreview" type="button">Подготовить прослушивание</button>
+            </div>
+            <audio id="speechSpeedAudio" controls controlslist="nodownload noplaybackrate" preload="metadata" aria-label="Предпросмотр ускоренной речи" hidden></audio>
+            <button class="button primary" id="speechSpeedApply" type="button" disabled>Применить в AE</button>
+            <button class="button secondary" id="speechSpeedUndo" type="button" disabled>Отменить ускорение</button>
+            <p id="speechSpeedStatus" class="hint" role="status" aria-live="polite">Выделите один видеослой с речью в сохранённом проекте AE.</p>
+        </section>
+
+        <section class="panel-block speech" aria-labelledby="speechTitle">
+            <div class="section-heading">
+                <h2 id="speechTitle"><span class="step-number">2</span> Синхронизация речи</h2>
+                <span class="section-kicker">ЛОКАЛЬНАЯ СИНХРОНИЗАЦИЯ</span>
+            </div>
+            <div id="speechExactPanel">
+                <p class="hint speech-intro">Выделите видеослой с речью на таймлайне After Effects.</p>
+                <div class="speech-storage-actions">
+                    <button id="speechLoadButton" class="button secondary" type="button">Загрузить синхронизацию из JSON</button>
+                    <button id="speechDeleteButton" class="button secondary" type="button" disabled>Удалить синхронизацию</button>
+                </div>
+                <input id="speechLoadFile" type="file" accept=".json,application/json" hidden>
+                <p id="speechSavedState" class="hint speech-saved-state" role="status" aria-live="polite">Текст и синхронизация сохраняются автоматически для проекта и композиции. JSON можно загрузить для замены.</p>
+                <button id="speechReloadWorkspace" type="button" hidden>Открыть сохранённую речь</button>
+                <div class="speech-source" aria-live="polite">
+                    <div class="speech-source-line"><span>Выбранный слой</span><strong id="speechLayerName">Нет выбранного слоя</strong></div>
+                    <div class="speech-source-line"><span>Исходное видео</span><span id="speechSourceName">—</span></div>
+                </div>
+                <p id="speechSelectionNote" class="hint speech-selection-note" role="status" aria-live="polite">Выделите один видеослой с речью в композиции After Effects.</p>
+                <div class="speech-recognition">
+                    <div class="speech-recognition-language">
+                        <label for="speechRecognitionLanguage">Язык речи</label>
+                        <select id="speechRecognitionLanguage">
+                            <option value="">Выберите язык</option><option value="ru">Русский</option><option value="en">English</option>
+                        </select>
+                    </div>
+                    <button id="speechRecognizeButton" class="button primary" type="button">Распознать речь локально</button>
+                </div>
+                <label for="speechTranscript">Расшифровка</label>
+                <textarea id="speechTranscript" rows="5" spellcheck="true" placeholder="Вставьте точный текст или распознайте речь локально…"></textarea>
+                <div class="speech-text-meta"><span id="speechCharCount">0 символов</span></div>
+                <button id="speechSyncButton" class="button secondary speech-main-action" type="button">Синхронизировать по тексту</button>
+                <div id="speechStatus" class="status info speech-status" role="status" aria-live="polite" tabindex="-1">Выберите язык для распознавания или вставьте готовый текст.</div>
+                <div id="speechProgressWrap" class="speech-progress-wrap" hidden>
+                    <progress id="speechProgress" max="100" value="0"></progress>
+                    <span id="speechProgressText">Подготовка…</span>
+                </div>
+                <div class="speech-result-heading">
+                    <h3>Фразы <span id="speechPhraseCount" class="count">0</span></h3>
+                    <button id="speechPhraseToggle" class="button secondary compact-button" type="button" aria-expanded="false" aria-controls="speechPhraseDetails" disabled>Раскрыть</button>
+                </div>
+                <p id="speechResultSource" class="hint speech-result-source" hidden></p>
+                <div id="speechPhraseDetails" hidden>
+                    <div id="speechPhrases" class="speech-phrases empty-state">После синхронизации здесь появятся фразы с таймкодами.</div>
+                    <p id="speechEditHint" class="hint" hidden>Время фраз можно изменить перед сохранением. Время отдельных слов останется результатом автоматического выравнивания.</p>
+                </div>
+                <button id="speechSaveButton" class="button secondary speech-main-action" type="button" disabled>Сохранить результат в JSON</button>
+            </div>
+        </section>
+
+        <section class="panel-block captions" aria-labelledby="captionsTitle">
+            <div class="section-heading"><h2 id="captionsTitle"><span class="step-number">3</span> Субтитры</h2></div>
+            <div class="cap-workspace">
+                <div class="cap-settings">
+                    <label>Источник таймкодов
+                        <select id="capSource"><option value="speech">Синхронизация речи этой композиции</option><option value="file">Файл SRT, VTT или CSV</option></select>
+                    </label>
+                    <div id="capImport" hidden><label for="capFile">Выберите файл или перетащите его сюда</label>
+                        <input id="capFile" type="file" accept=".srt,.vtt,.csv"><p class="hint">CSV в UTF-8: start,end,text. Время в секундах от начала композиции.</p></div>
+                    <div class="cap-grid"><label>Разбивка<select id="capMode"><option value="phrase">Фразы</option><option value="word">По одному слову</option><option value="active">Подсветка активного слова</option><option value="split">Слова строки отдельными слоями</option></select></label>
+                    <label>Диапазон<select id="capRange"><option value="all">Длительность ролика</option><option value="work">Рабочая область AE</option></select></label></div>
+                    <details class="cap-settings-group"><summary>Строки и словарь</summary>
+                        <div class="cap-grid"><label id="capWidthSetting">Символов в строке<input id="capWidth" type="number" value="24" min="4" max="100"></label>
+                            <label id="capAllaWidthSetting" hidden>Ширина блока, % кадра<input id="capAllaWidth" type="number" value="48" min="25" max="75"></label>
+                        <label>Строк в титре<select id="capLines"><option>1</option><option selected>2</option><option>3</option></select></label></div>
+                        <div class="cap-checks">
+                            <label class="cap-check"><input id="capHold" type="checkbox"><span>Закрыть паузы до 350 мс</span></label>
+                            <label class="cap-check"><input id="capClean" type="checkbox"><span>Убрать пунктуацию</span></label>
+                            <label class="cap-check"><input id="capFlatten" type="checkbox"><span>Объединить переносы из файла</span></label>
+                        </div>
+                        <label>Замены в тексте<textarea id="capGlossary" rows="2" maxlength="4000" placeholder="ютуб => YouTube"></textarea></label>
+                    </details>
+                    <details class="cap-settings-group"><summary>Оформление и шаблоны AE</summary>
+                        <div class="cap-grid"><label>Найти стиль<input id="capFilter" type="search" placeholder="Название"></label>
+                        <label>Стиль<select id="capPreset"></select></label></div>
+                        <div class="cap-actions">
+                            <button id="capFavorite" type="button" class="button secondary">В избранное</button>
+                            <label class="cap-check"><input id="capOnlyFavorites" type="checkbox"><span>Только избранные</span></label>
+                        </div>
+                        <div class="cap-grid">
+                            <div class="cap-font-control">
+                                <label for="capFont">Шрифт</label>
+                                <div class="cap-font-field">
+                                    <input id="capFont" value="ArialMT" maxlength="128" title="PostScript-имя шрифта">
+                                    <button id="capChooseFont" class="button secondary" type="button" aria-label="Выбрать установленный шрифт" aria-haspopup="dialog" title="Выбрать шрифт">…</button>
+                                </div>
+                            </div>
+                            <label>Размер, px<input id="capSize" type="number" min="4" max="800" value="68"></label>
+                            <label>Цвет текста<input id="capFill" type="color" value="#ffffff"></label>
+                            <label>Цвет обводки<input id="capStroke" type="color" value="#101010"></label>
+                            <label>Обводка, px<input id="capOutline" type="number" min="0" max="50" value="3"></label>
+                            <label>Подсветка слова<input id="capAccent" type="color" value="#ffce46"></label>
+                            <label>Высота от верха, %<input id="capY" type="number" min="5" max="95" value="80"></label>
+                            <label>Анимация<select id="capAnimation"><option value="static">Без анимации</option><option value="fade">Плавное появление</option><option value="slide">Сдвиг снизу</option><option value="pop">Увеличение</option><option value="elena">По буквам · Елена</option><option value="alla">По буквам · Алла</option></select></label>
+                            <label>Цвет подложки<input id="capBackground" type="color" value="#191919"></label>
+                        </div>
+                        <div class="cap-checks">
+                            <label class="cap-check"><input id="capBox" type="checkbox"><span>Подложка</span></label>
+                            <label class="cap-check"><input id="capShadow" type="checkbox"><span>Тень</span></label>
+                        </div>
+                        <div class="cap-actions"><input id="capStyleName" type="text" maxlength="60" placeholder="Название своего стиля" aria-label="Название своего стиля"><button id="capSaveStyle" type="button" class="button secondary">Сохранить стиль</button></div>
+                        <div class="cap-actions"><button id="capCopy" class="button secondary" type="button">Взять оформление выделенного текста AE</button></div>
+                        <div class="cap-actions">
+                            <button id="capCopyLetters" class="button secondary" type="button">Взять анимацию букв из AE</button>
+                            <button id="capClearLetters" class="button secondary" type="button" hidden>Сбросить анимацию букв</button>
+                        </div>
+                        <div class="cap-actions cap-template-row">
+                            <label>Графика<select id="capTemplate"><option value="0">Редактируемые текстовые слои</option></select></label>
+                            <button id="capTemplates" type="button" class="button secondary">Найти шаблоны AE</button>
+                        </div>
+                        <div id="capMapping" class="cap-grid" hidden><label>Первый Source Text<select id="capFirst"></select></label><label>Второй Source Text<select id="capSecond"></select></label></div>
+                        <div class="cap-checks">
+                            <label class="cap-check"><input id="capNested" type="checkbox" checked><span>Собрать в прекомп</span></label>
+                            <label class="cap-check"><input id="capRoot" type="checkbox" checked><span>Добавить Null-контроллер</span></label>
+                        </div>
+                    </details>
+                    <div class="cap-actions">
+                        <button class="button secondary" id="capPrepare" type="button">Предпросмотр</button>
+                        <button class="button secondary" id="capSaveDraft" type="button" disabled>Сохранить черновик</button>
+                        <button class="button secondary" id="capLoadDraft" type="button">Открыть черновик</button>
+                    </div>
+                    <p id="capStatus" class="status info" role="status" aria-live="polite">Подготовьте предпросмотр, чтобы проверить реплики перед созданием слоёв.</p>
+                    <div class="cap-actions"><button class="button primary" id="capCreate" type="button" disabled>Создать недостающие титры</button><button class="button secondary" id="capReplace" type="button" disabled>Заменить титры</button><button class="button secondary" id="capCancel" type="button" hidden>Остановить после партии</button></div>
+                    <details class="compact-details"><summary>Изменить титры в AE</summary>
+                        <label>Область изменения<select id="capScope"><option value="all">Набор субтитров</option><option value="selected">Выделенные слои субтитров</option></select></label>
+                        <label class="cap-check"><input id="capDecorate" type="checkbox"><span>Применить также подложку и тень</span></label>
+                        <div class="cap-actions"><button class="button secondary" id="capText" type="button">Обновить текст из предпросмотра</button><button class="button secondary" id="capStyle" type="button">Применить оформление</button><button class="button secondary" id="capDelete" type="button">Удалить субтитры</button></div>
+                    </details>
+                </div>
+                <aside class="cap-view" aria-labelledby="capViewTitle">
+                    <h3 id="capViewTitle">Предпросмотр</h3>
+                    <div id="capEmpty" class="cap-empty">
+                        <p>Откройте предпросмотр или загрузите файл субтитров.</p>
+                    </div>
+                    <div id="capReview" hidden>
+                        <div class="cap-frame"><canvas id="capPreview" width="162" height="288" aria-label="Приблизительный вид субтитра в кадре"></canvas></div>
+                        <div class="cap-actions cap-playback">
+                            <button class="button secondary" id="capPrev" type="button" aria-label="Предыдущая реплика" title="Предыдущая реплика">‹</button>
+                            <button class="button secondary" id="capPlay" type="button" aria-label="Воспроизвести" title="Воспроизвести">▶</button>
+                            <button class="button secondary" id="capNext" type="button" aria-label="Следующая реплика" title="Следующая реплика">›</button>
+                            <span id="capCounter"></span>
+                            <input id="capTime" type="range" min="0" max="1" step="1" value="0" aria-label="Время предпросмотра">
+                        </div>
+                        <p id="capTemplateNote" class="hint" hidden>Графику шаблона можно проверить в композиции AE.</p>
+                        <p id="capFontPreviewNote" class="hint" hidden>Панель не смогла загрузить этот шрифт. Точный вид проверьте в композиции AE.</p>
+                        <details id="capWarnings" class="compact-details" hidden><summary>Места для проверки</summary><p id="capWarningList" class="hint"></p></details>
+                        <details class="compact-details"><summary>Текст текущей реплики</summary><textarea id="capEdit" rows="2" maxlength="4000"></textarea><p class="hint">Для изменения слов в режиме подсветки исправьте расшифровку в разделе «Речь» и синхронизируйте её.</p></details>
+                    </div>
+                </aside>
+            </div>
+        </section>
+
+        <dialog id="capFontDialog" class="cap-font-dialog" aria-labelledby="capFontTitle">
+            <form method="dialog">
+                <h2 id="capFontTitle">Шрифты After Effects</h2>
+                <label for="capFontSearch">Название или начертание</label>
+                <input id="capFontSearch" type="search" placeholder="Например, Arial Bold" autofocus>
+                <select id="capFontList" size="8" aria-label="Установленные шрифты"></select>
+                <p id="capFontResults" class="hint" role="status"></p>
+                <div class="cap-actions">
+                    <button id="capFontCancel" class="button secondary" type="submit" value="cancel">Отмена</button>
+                    <button id="capFontSelect" class="button primary" type="submit" value="choose">Выбрать</button>
+                </div>
+            </form>
+        </dialog>
+
+        <section class="panel-block broll-plan" aria-labelledby="brollPlanTitle">
+            <div class="section-heading">
+                <h2 id="brollPlanTitle"><span class="step-number">4</span> Монтажный план</h2>
+                <span id="brollModeBadge" class="section-kicker">ПЛАН МОНТАЖА</span>
+            </div>
+            <p class="hint">Выберите часть ролика и создайте план. Затем проверьте материалы и одобрите нужные вставки.</p>
+            <p id="brollMaterialHint" class="hint broll-material-hint">Codex выбирает материал для каждого фрагмента. Вы можете поменять его тип в карточке.</p>
+            <details class="compact-details">
+                <summary>Что отправляется в Codex</summary>
+                <p class="hint">Codex анализирует фразы через вашу авторизацию ChatGPT и выбирает тип материала. Поиск изображений идёт через Pinterest в отдельном профиле Chrome с сохранённым входом: до четырёх превью, затем выбор и скачивание одной картинки в проект. При замене уже показанные изображения исключаются. Анализ, веб-сцены и AI-генерация расходуют лимит Codex. Исходное видео и ключ Magnific модели не передаются. Вставка в AE — после вашего подтверждения.</p>
+            </details>
+            <div class="broll-context">
+                <div><span>Композиция</span><strong id="brollComposition">Не проверена</strong></div>
+                <div><span>Длительность</span><span id="brollCompositionDuration">—</span></div>
+                <div><span>Слой с речью</span><strong id="brollSourceLayer">Не выбран</strong></div>
+                <div><span>Синхронизация</span><strong id="brollAlignmentState">Не проверена</strong></div>
+                <div><span>Magnific</span><strong id="brollStockMode">Не проверен</strong></div>
+            </div>
+            <div class="broll-settings">
+                <label>Плотность B-roll
+                    <select id="brollFrequency">
+                        <option value="balanced">Сбалансированная · 50–60%</option>
+                        <option value="dense" selected>Плотная · 80–90%</option>
+                        <option value="maximum">Максимальная · 95–100%</option>
+                    </select>
+                </label>
+                <label>Предпочтительная длительность
+                    <select id="brollDuration">
+                        <option value="short">Короткие · 1–3 с</option>
+                        <option value="medium" selected>Средние · 3–5 с</option>
+                        <option value="long">Длинные · 5–8 с</option>
+                    </select>
+                </label>
+                <label>Стиль подбора
+                    <select id="brollStyle">
+                        <option value="literal">Буквальный</option>
+                        <option value="dynamic" selected>Динамичный</option>
+                        <option value="cinematic">Кинематографичный</option>
+                    </select>
+                </label>
+            </div>
+            <p class="hint">Проценты — ориентиры. План может оставить интервал открытым, если подходящего видеоряда нет.</p>
+            <details class="broll-model-settings compact-details">
+                <summary>Дополнительные настройки Codex</summary>
+                <label for="codexModel">Модель Codex (необязательно)</label>
+                <input id="codexModel" type="text" maxlength="100" spellcheck="false" placeholder="По умолчанию из Codex CLI">
+                <label for="codexEffort">Уровень усилия (необязательно)</label>
+                <select id="codexEffort">
+                    <option value="">По умолчанию из Codex CLI</option>
+                    <option value="low">Низкий</option>
+                    <option value="medium">Средний</option>
+                    <option value="high">Высокий</option>
+                    <option value="xhigh">Очень высокий</option>
+                    <option value="max">Максимальный</option>
+                </select>
+                <p class="hint">Пустые поля используют настройки установленного Codex CLI.</p>
+            </details>
+            <div class="broll-range-tabs" role="group" aria-label="Часть ролика для монтажного плана">
+                <button id="brollFirstHalfButton" class="button secondary" type="button" aria-pressed="true">Первая половина</button>
+                <button id="brollSecondHalfButton" class="button secondary" type="button" aria-pressed="false">Вторая половина</button>
+            </div>
+            <p id="brollRangeHint" class="hint">Планы частей сохраняются отдельно. Переключение не запускает анализ.</p>
+            <div class="broll-main-actions">
+                <button id="brollCreateButton" class="button primary" type="button">Создать план первой половины</button>
+                <button id="brollCancelButton" class="button secondary" type="button" disabled>Отменить</button>
+            </div>
+            <div id="brollStatus" class="status info" role="status" aria-live="polite" tabindex="-1">Синхронизируйте речь выбранного MP4, затем создайте план.</div>
+            <button id="brollReplaceButton" class="button secondary speech-main-action" type="button" hidden disabled>Удалить план и создать новый</button>
+            <p id="brollElapsed" class="hint" hidden></p>
+            <p id="brollSummary" class="broll-summary" hidden></p>
+            <div id="brollCoverage" class="broll-coverage" hidden>
+                <div class="broll-coverage-values">
+                    <span>Запланировано: <strong id="brollPlannedCoverage">—</strong></span>
+                    <span>Вставлено (последняя проверка AE): <strong id="brollActualCoverage">—</strong></span>
+                </div>
+                <div class="broll-coverage-details">
+                    <p id="brollPlannedGaps"></p>
+                    <p id="brollActualGaps"></p>
+                    <p id="brollCoverageWarnings" class="broll-coverage-warnings" hidden></p>
+                </div>
+            </div>
+            <h3 id="brollVariantsTitle" class="workflow-heading"><span class="step-number">5</span> Выбор материалов</h3>
+            <div class="broll-main-actions">
+                <button id="brollSearchRemainingButton" class="button secondary" type="button" disabled>Найти варианты для следующей карточки</button>
+            </div>
+            <div id="brollCards" class="broll-cards empty-state">Предложения появятся после анализа.</div>
+            <h3 id="brollApplyTitle" class="workflow-heading"><span class="step-number">6</span> Применение</h3>
+            <button id="brollPriorCheckButton" class="button secondary speech-main-action" type="button" hidden disabled>Проверить прежние вставки</button>
+            <button id="brollApproveAllButton" class="button secondary speech-main-action" type="button" disabled>Одобрить выбранные материалы</button>
+            <button id="brollInsertButton" class="button primary speech-main-action" type="button" disabled>Скачать и вставить одобренные (0)</button>
+            <p class="hint">После подтверждения подготовленные материалы будут по очереди вставлены в After Effects; недостающие видео сначала скачаются. Каждый слой проверяется перед переходом к следующему. Фотографии вставляются без анимации.</p>
+            <button id="brollCloseGapsButton" class="button secondary speech-main-action" type="button" disabled>Сомкнуть короткие разрывы (0)</button>
+            <p class="hint">Продлевает уже вставленный B-roll до начала следующего на 1–3 кадра. Речь и её синхронизация не меняются; действие доступно для Undo в AE.</p>
+            <p id="brollUsage" class="hint" hidden></p>
+        </section>
+
+        <section id="clientStyles" class="panel-block ref-learning" aria-labelledby="styleTitle">
+            <div class="section-heading"><h2 id="styleTitle" tabindex="-1">Клиентские стили Motion Graphics</h2></div>
+            <div class="ref-row">
+                <label class="style-wide">Стиль<select id="styleCatalog" aria-label="Клиентский стиль"></select></label>
+                <button type="button" class="button secondary" id="styleNew">Новый стиль</button>
+                <button type="button" class="button secondary" id="styleImport">Импорт</button>
+                <button type="button" class="button secondary" id="styleExport">Экспорт стилей</button>
+            </div>
+            <p id="styleStatus" class="status info" role="status" aria-live="polite" hidden></p>
+            <fieldset id="styleEditor" hidden>
+                <div class="style-form">
+                    <label>Название<input id="styleName" maxlength="100"></label>
+                    <label>Клиенты через запятую<input id="styleClients" maxlength="900" placeholder="Например, Алла, Елена"></label>
+                </div>
+                <label>Описание<textarea id="styleDescription" rows="2" maxlength="600"></textarea></label>
+                <div class="ref-row">
+                    <button type="button" class="button secondary" id="styleTrain">Добавить ролики</button>
+                    <button type="button" class="button secondary" id="styleDuplicate">Дублировать</button>
+                    <button type="button" class="button secondary" id="styleArchive">В архив</button>
+                    <button type="button" class="button secondary" id="styleRemove" hidden>Удалить из списка</button>
+                </div>
+                <details id="styleProposals" class="compact-details" hidden>
+                    <summary id="styleProposalTitle"></summary>
+                    <div id="styleProposalList"></div>
+                    <div class="ref-row">
+                        <button type="button" class="button secondary" id="styleAutoAccept">Принять бесспорные</button>
+                        <button type="button" class="button primary" id="styleResolve">Применить решения</button>
+                    </div>
+                </details>
+                <details class="compact-details" id="styleRuleEditor">
+                    <summary id="styleRuleTitle">Правила черновика</summary>
+                    <div id="styleRules"></div>
+                    <button type="button" class="button secondary" id="styleAddRule">Добавить правило</button>
+                </details>
+                <details class="compact-details">
+                    <summary>Видеореференсы и сцены</summary>
+                    <div id="styleSources"></div>
+                </details>
+                <details class="compact-details">
+                    <summary>История и сравнение версий</summary>
+                    <div class="ref-row">
+                        <select id="styleVersions" aria-label="Версия для просмотра"></select>
+                        <button type="button" class="button secondary" id="styleRestore">Восстановить в черновик</button>
+                        <button type="button" class="button secondary" id="styleFork">Создать стиль из версии</button>
+                        <button type="button" class="button secondary" id="styleTest">Проверить в тестовой композиции</button>
+                    </div>
+                    <div id="styleDiff" class="style-diff"></div>
+                </details>
+                <label>Комментарий к новой версии<input id="styleVersionNote" maxlength="240"></label>
+                <div class="ref-row">
+                    <button type="button" class="button secondary" id="styleSave">Сохранить черновик</button>
+                    <button type="button" class="button primary" id="stylePublish">Утвердить новую версию</button>
+                    <button type="button" class="button secondary" id="styleClear">Сбросить черновик</button>
+                </div>
+            </fieldset>
+            <div id="styleTestBox" hidden>
+                <p class="hint">Тестовая композиция создаётся отдельно в открытом проекте. Для своих проверок откройте тестовый AEP.</p>
+                <label>Задача для теста<textarea id="styleTestTask" rows="2" maxlength="1500" placeholder="Например, покажите, как 32 заявки превратились в 18 заказов"></textarea></label>
+                <button type="button" class="button secondary" id="styleTestStart">Открыть тестовую композицию</button>
+                <p id="styleTestStatus" class="status" role="status" hidden></p>
+                <div id="styleTestCard"></div>
+            </div>
+        </section>
+        <section id="refLearning" class="panel-block ref-learning" aria-labelledby="refTitle">
+            <div class="section-heading">
+                <h2 id="refTitle" tabindex="-1">Обучение по видеореференсам</h2>
+                <span id="refApprovedCount" class="hint"></span>
+                <a href="#styleTitle" class="button secondary compact-button">Стили клиентов</a>
+            </div>
+            <div id="refDrop" class="ref-drop">
+                <div>
+                    <strong id="refName">Перетащите видео сюда</strong>
+                    <p class="hint" id="refMeta">Выберите фрагмент для разбора в Codex.</p>
+                </div>
+                <button id="refBrowse" class="button secondary" type="button">Выбрать видео</button>
+            </div>
+            <fieldset id="refEditor" hidden>
+                <div class="ref-workspace">
+                    <div class="ref-player">
+                        <video id="refVideo" preload="metadata" playsinline aria-label="Оригинал"></video>
+                        <div class="ref-row ref-transport">
+                            <button id="refPrev" type="button" class="button secondary compact-button" aria-label="Предыдущий кадр" title="На кадр назад">−1</button>
+                            <button id="refPlay" type="button" class="button secondary compact-button">Смотреть</button>
+                            <button id="refNext" type="button" class="button secondary compact-button" aria-label="Следующий кадр" title="На кадр вперёд">+1</button>
+                            <button id="refFull" type="button" class="button secondary compact-button" title="Открыть текущий исходный кадр в масштабе 100%">Кадр 1:1</button>
+                        </div>
+                        <div class="ref-time"><span id="refTime"></span><span id="refPosition"></span></div>
+                        <div class="ref-strip">
+                            <div id="refThumbs" aria-hidden="true"></div>
+                            <div id="refSelection"></div>
+                            <input id="refSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Кадр видео">
+                        </div>
+                    </div>
+                    <div class="ref-options">
+                        <div class="ref-bounds">
+                            <div>
+                                <label for="refStart">Первый кадр</label>
+                                <div class="ref-number">
+                                    <input id="refStart" type="number" min="1" step="1">
+                                    <button id="refMarkStart" type="button" class="button secondary compact-button" title="Начать с текущего кадра">Отсюда</button>
+                                </div>
+                                <span id="refStartTime" class="hint"></span>
+                            </div>
+                            <div>
+                                <label for="refEnd">Последний кадр</label>
+                                <div class="ref-number">
+                                    <input id="refEnd" type="number" min="1" step="1">
+                                    <button id="refMarkEnd" type="button" class="button secondary compact-button" title="Закончить текущим кадром">Досюда</button>
+                                </div>
+                                <span id="refEndTime" class="hint"></span>
+                            </div>
+                        </div>
+                        <div class="ref-row">
+                            <label class="ref-check"><input id="refLoop" type="checkbox">Повтор фрагмента</label>
+                            <label id="refNativeOption" class="ref-check" hidden><input id="refNativeRate" type="checkbox">Исходная частота</label>
+                        </div>
+                        <label for="refMode">Что изучить</label>
+                        <select id="refMode">
+                            <option value="full">Полный анализ</option>
+                            <option value="style">Визуальный стиль</option>
+                            <option value="motion">Движение и анимация</option>
+                            <option value="idea">Идея и способ визуализации</option>
+                            <option value="element">Отдельный элемент</option>
+                        </select>
+                        <label for="refFocus">На что обратить внимание</label>
+                        <textarea id="refFocus" rows="2" maxlength="1500" placeholder="Например, как цифры собираются в диаграмму"></textarea>
+                        <p id="refEstimate" class="hint"></p>
+                        <p class="hint">Codex получит уменьшенные кадры фрагмента и распознанные слова, если есть речь.</p>
+                        <button id="refAnalyze" type="button" class="button primary">Анализировать фрагмент</button>
+                    </div>
+                </div>
+            </fieldset>
+            <div id="refStyleBox" hidden>
+                <h3 id="refStyleTitle"></h3>
+                <p class="hint">В стиль входит весь ролик. Чтобы исключить участок, отметьте его начало и конец на плеере.</p>
+                <div class="ref-row">
+                    <button type="button" class="button secondary" id="refStyleExclude">Исключить выделенное</button>
+                    <button type="button" class="button secondary" id="refStyleQueue">Добавить видео в очередь</button>
+                    <button type="button" class="button primary" id="refStyleTrain">Разобрать очередь</button>
+                    <button type="button" class="button secondary" id="refStyleClose">Закрыть очередь</button>
+                </div>
+                <div id="refStyleRanges"></div>
+                <div id="refStyleItems"></div>
+            </div>
+            <div class="ref-row ref-progress" id="refProgressBox" hidden>
+                <progress id="refProgress" max="1" aria-label="Прогресс обучения"></progress>
+                <button id="refStop" type="button" class="button secondary compact-button">Остановить</button>
+            </div>
+            <p id="refStatus" class="status info" role="status" aria-live="polite" hidden></p>
+            <div class="ref-row ref-library">
+                <select id="refHistory" aria-label="Сохранённые разборы"><option value="">Сохранённые разборы</option></select>
+                <button id="refImport" class="button secondary compact-button" type="button">Импорт знаний</button>
+                <button id="refExport" class="button secondary compact-button" type="button">Экспорт знаний</button>
+            </div>
+            <fieldset id="refResult" hidden>
+                <div class="ref-row">
+                    <strong id="refResultTitle"></strong>
+                    <button id="refRestore" type="button" class="button secondary compact-button">Открыть фрагмент</button>
+                </div>
+                <p id="refCoverage" class="hint"></p>
+                <div id="refReports"></div>
+                <details id="refMeasurements" class="compact-details">
+                    <summary>Измерения и графики движения</summary>
+                    <div id="refMetrics"></div>
+                </details>
+                <button id="refReconstruct" type="button" class="button secondary">Воссоздать в отдельной композиции AE</button>
+                <div id="refCompare" hidden>
+                    <div class="ref-pair">
+                        <figure><figcaption>Оригинал</figcaption><img id="refOriginal" alt="Исходный кадр"></figure>
+                        <figure><figcaption>Реконструкция AE</figcaption><img id="refRendered" alt="Соответствующий кадр AE"></figure>
+                    </div>
+                    <input id="refCompareSeek" type="range" min="0" step="1" aria-label="Момент для сравнения">
+                    <p class="hint" id="refCompareTime"></p>
+                    <p id="refDifferences"></p>
+                    <div id="refRefinement" hidden>
+                        <p id="refSuggestedEdit"></p>
+                        <button id="refRefine" type="button" class="button secondary">Уточнить один раз в новой композиции</button>
+                        <p class="hint">Предыдущая композиция останется в проекте.</p>
+                    </div>
+                </div>
+                <h3>Приёмы для будущих анимаций</h3>
+                <div id="refPrinciples"></div>
+                <label for="refNotes">Личные замечания · остаются на этом компьютере</label>
+                <textarea id="refNotes" rows="2" maxlength="4000"></textarea>
+                <div class="ref-row ref-decisions">
+                    <button type="button" class="button primary" id="refApprove">Утвердить выбранное</button>
+                    <button type="button" class="button secondary" id="refDraft">Сохранить черновик</button>
+                    <button type="button" class="button secondary" id="refReject">Отклонить</button>
+                </div>
+            </fieldset>
+            <dialog id="refImageDialog" aria-label="Исходный кадр в полном разрешении">
+                <div class="ref-row"><strong id="refImageTitle"></strong><button id="refCloseImage" class="button secondary compact-button" type="button">Закрыть</button></div>
+                <div class="ref-scroll"><img id="refImage" alt="Исходный кадр в масштабе один к одному"></div>
+            </dialog>
+        </section>
+        <template id="brollMotionTemplate">
+            <div class="motion">
+                <p data-motion="active" class="hint" hidden></p>
+                <textarea data-motion="prompt" aria-label="Текст идеи анимации" rows="4" maxlength="2000" placeholder="Опишите идею или попросите Codex предложить вариант"></textarea>
+                <div class="style-form motion-style-select">
+                    <label>Клиент<select data-motion="styleClient" aria-label="Клиент для стиля"></select></label>
+                    <label>Стиль и версия<select data-motion="styleVersion" aria-label="Стиль и версия"></select></label>
+                </div>
+                <label class="motion-check-mode">Самопроверка
+                    <select data-motion="checkMode" aria-label="Режим самопроверки">
+                        <option value="fast" selected>Быстрая</option>
+                        <option value="extended">Расширенная</option>
+                        <option value="off">Только техническая</option>
+                    </select>
+                </label>
+                <div class="motion-actions">
+                    <button data-motion="idea" class="button secondary" type="button">Другая идея</button>
+                    <button data-motion="create" class="button primary" type="button" disabled>Утвердить и создать</button>
+                    <button data-motion="stop" class="button secondary" type="button" hidden>Остановить</button>
+                    <button data-motion="review" class="button secondary" type="button" hidden disabled>Проверить кадры</button>
+                    <button data-motion="undo" class="button secondary" type="button" hidden disabled>Отменить создание сцены</button>
+                </div>
+                <p data-motion="status" class="hint" role="status" aria-live="polite"></p>
+                <details data-motion="reviewDetails" class="compact-details" hidden>
+                    <summary>Результат проверки вставки</summary>
+                    <div data-motion="reviewBody"></div>
+                </details>
+            </div>
+        </template>
+    </div>
+    <script src="./js/diagnostics.js"></script>
+    <script src="./js/cep-bridge.js"></script>
+    <script src="./js/panel.js"></script>
+    <script src="./js/launcher.js"></script>
+    <script src="./js/speech.js"></script>
+    <script src="./js/speech-speed.js"></script>
+    <script src="./js/dialog.js"></script>
+    <script src="./js/caption-document.js"></script>
+    <script src="./js/captions.js"></script>
+    <script src="./js/broll.js"></script>
+    <script src="./js/motion.js"></script>
+    <script src="./js/reference-learning.js"></script>
+    <script src="./js/client-styles.js"></script>
+</body>
+</html>

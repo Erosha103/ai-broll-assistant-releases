@@ -1,0 +1,12 @@
+{
+  "name": "AI B-Roll Assistant",
+  "stage": "CEP speech alignment and guarded Codex B-roll planning with Magnific search and approved insertion",
+  "version": "0.5.0",
+  "platform": "Windows",
+  "host": "Adobe After Effects 2024–2025 (24.x–25.x), AE 25.x requires live verification",
+  "extensionId": "com.aibroll.assistant.panel",
+  "extensionPath": "extension/AI-BRoll-Assistant",
+  "helperPath": "helper",
+  "speechWorkerPath": "helper/speech/align.py",
+  "magnificApiBaseUrl": "https://api.magnific.com"
+}

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-broll-assistant.local/schemas/broll-plan-1.1.json",
+  "title": "AI B-Roll Assistant montage plan 1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "summary", "suggestions"],
+  "properties": {
+    "schemaVersion": { "const": "1.1" },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "suggestions": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "segmentIds", "visualDescription", "reason", "searchQueries", "durationPreferenceSeconds", "priority", "startWordIndex", "endWordIndex"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^broll_[0-9]{3}$" },
+          "segmentIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": { "type": "string", "pattern": "^seg_[0-9]{3,}$" }
+          },
+          "visualDescription": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "searchQueries": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+          },
+          "durationPreferenceSeconds": { "type": "number" },
+          "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+          "startWordIndex": { "type": "integer", "minimum": -1 },
+          "endWordIndex": { "type": "integer", "minimum": -1 }
+        }
+      }
+    }
+  }
+}

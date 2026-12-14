@@ -1,61 +1,26 @@
-# Установка AI B-Roll Assistant из GitHub через Codex
+# Установка и обновление AI B-Roll Assistant из GitHub
 
-Эта инструкция начинается со страницы [последнего релиза](https://github.com/Erosha103/ai-broll-assistant-releases/releases/latest). Для монтажа используется локальный Codex на том Windows-компьютере, где установлен After Effects.
+Работайте в локальном Codex на Windows-компьютере с After Effects. Источник обновлений — ветка `main` публичного репозитория [Erosha103/ai-broll-assistant-releases](https://github.com/Erosha103/ai-broll-assistant-releases). Для скачивания через Git аккаунт GitHub не нужен.
 
-Монтажёр может отправить Codex одну строку.
+> Установи или обнови AI B-Roll Assistant для моей версии After Effects из https://github.com/Erosha103/ai-broll-assistant-releases по инструкции INSTALL-FROM-GITHUB.md.
 
-> Установи и подключи AI B-Roll Assistant для моей версии After Effects по ссылке https://github.com/Erosha103/ai-broll-assistant-releases/releases/latest
+## Получите файлы через Git
 
-## 1. Скачай файлы одного релиза
+1. Найдите действующий Helper по `helperScriptPath` из `%APPDATA%\Adobe\CEP\extensions\AI-BRoll-Assistant\launcher-config.json`. Проверьте, установлен ли Git для Windows. Сохраните работу и закройте After Effects перед обновлением действующей установки.
+2. При первой установке или переходе со старой сборки выберите новую постоянную папку с доступом на запись. Сохраните прежнюю папку Helper до проверки новой установки. Клонируйте репозиторий, указав выбранный путь вместо примера.
 
-Открой указанную ссылку, проверь владельца и имя репозитория, сохрани тег выбранного релиза. В **Assets** возьми установочный ZIP с именем `AI-BRoll-Assistant-Windows-*.zip` и `SHA256.txt` именно из этого релиза. Вариант `Source code (zip)` содержит снимок репозитория и для установки не подходит.
+   ```powershell
+   git clone --branch main https://github.com/Erosha103/ai-broll-assistant-releases.git 'D:\AI-BRoll-Assistant'
+   Set-Location -LiteralPath 'D:\AI-BRoll-Assistant'
+   ```
 
-ZIP и контрольная сумма доступны без аккаунта GitHub. В PowerShell можно скачать их без браузера. Если GitHub API недоступен, открой релиз в браузере и скачай оба файла из **Assets**.
+3. При последующих обновлениях откройте уже установленную Git-копию. Сверьте `git remote get-url origin` с репозиторием выше, проверьте `git branch --show-current` и `git status --short`. Для чистой `main` выполните `git pull --ff-only origin main`. При локальных правках или расхождении истории сначала сохраните правки отдельным патчем и проверьте обновление в отдельной копии. Если перенос правок конфликтует с обновлением, покажите монтажёру конкретные файлы и согласуйте решение.
+4. Из корня Git-копии выполните `git rev-parse HEAD` и `node .\verify-package.cjs`. Зафиксируйте коммит и `buildId` из `FILES.sha256.json`. Если Node отсутствует, установите его по [инструкции для Windows](docs/INSTALL-WINDOWS.md) и повторите проверку. Для версии с локальными правками сначала проверьте чистую копию исходного коммита.
 
-```powershell
-$repo = 'Erosha103/ai-broll-assistant-releases'
-$release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ Accept = 'application/vnd.github+json' } -ErrorAction Stop
-$zipAssets = @($release.assets | Where-Object { $_.name -cmatch '^AI-BRoll-Assistant-Windows-[A-Za-z0-9_.-]+\.zip$' })
-$checksums = @($release.assets | Where-Object { $_.name -ceq 'SHA256.txt' })
-if (-not $release.tag_name -or $release.draft -or $release.prerelease -or $zipAssets.Count -ne 1 -or $checksums.Count -ne 1) {
-    throw 'В опубликованном релизе не найден однозначный установочный ZIP и SHA256.txt.'
-}
-$downloadDir = Join-Path ([IO.Path]::GetTempPath()) ('AI-BRoll-Release-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $downloadDir | Out-Null
-$zipName = $zipAssets[0].name
-foreach ($asset in @($zipAssets[0], $checksums[0])) {
-    if (-not $asset.browser_download_url.StartsWith("https://github.com/$repo/releases/download/")) {
-        throw 'GitHub вернул неожиданный адрес скачивания.'
-    }
-    Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile (Join-Path $downloadDir $asset.name) -ErrorAction Stop
-}
-```
+## Обновите панель After Effects
 
-## 2. Проверь ZIP и распакуй
+Следуйте [INSTALL-WITH-CODEX.md](INSTALL-WITH-CODEX.md). Даже после успешного `git pull` нужно запустить `install-windows.ps1`, поскольку After Effects читает панель из каталога CEP в профиле Windows. Передайте точный путь к `AfterFX.exe`. Номера версий для AE 2024–2027 — 24, 25, 26 и 27.
 
-Для браузерной загрузки подставь в `$downloadDir` каталог с двумя скачанными файлами, а в `$zipName` фактическое имя установочного ZIP. Сверь SHA‑256 для точного имени файла. При несовпадении остановись до распаковки и выясни причину.
+При первом переходе на Git сохраните настройки и входы из профиля Windows. Если в прежнем Helper есть `helper\.local\models` и `helper\.local\nltk_data`, перенесите нужные файлы моделей и NLTK в соответствующие папки новой установки, сохранив оригиналы. Среду `helper\.venv` создайте в новом каталоге по инструкции. При дальнейшем `git pull` среда Python и кэши остаются в той же папке. Хранилище моделей в `%LOCALAPPDATA%` и кэш Hugging Face можно использовать повторно.
 
-```powershell
-$zipPath = Join-Path $downloadDir $zipName
-$checksumPath = Join-Path $downloadDir 'SHA256.txt'
-$pattern = '^([a-fA-F0-9]{64})[ \t]+\*?' + [regex]::Escape($zipName) + '$'
-$checksumLines = @(Get-Content -LiteralPath $checksumPath | Where-Object { $_ -cmatch $pattern })
-if ($checksumLines.Count -ne 1) { throw 'Нет единственной контрольной суммы для выбранного ZIP.' }
-$expectedHash = [regex]::Match($checksumLines[0], $pattern).Groups[1].Value
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash -ine $expectedHash) {
-    throw 'Контрольная сумма ZIP не совпала.'
-}
-$staging = Join-Path $downloadDir 'unpacked'
-if (Test-Path -LiteralPath $staging) { throw 'Выберите новый каталог распаковки.' }
-Expand-Archive -LiteralPath $zipPath -DestinationPath $staging -ErrorAction Stop
-$packageRoot = Join-Path $staging 'AI-BRoll-Assistant'
-```
-
-Открой `AGENTS.md` и `INSTALL-WITH-CODEX.md` из `$packageRoot`. Запусти `node .\verify-package.cjs` из этой папки. Если Node ещё отсутствует, подготовь Node.js по `docs/INSTALL-WINDOWS.md` и повтори проверку. После проверки размести файлы в постоянном каталоге с записью. Для обновления уже установленной панели следуй инструкции из ZIP по резервным копиям и сохранению настроек, моделей, проектов и входа. Каталог для Helper выбери до запуска установщика.
-
-## 3. Установи и проверь в той же версии After Effects
-
-- Найди `AfterFX.exe`, в котором работает монтажёр. Если установлено несколько версий и выбор неясен, уточни его. Годы 2024, 2025, 2026 и 2027 соответствуют номерам 24, 25, 26 и 27.
-- Выполни `INSTALL-WITH-CODEX.md` из распакованного комплекта. Передай штатному `install-windows.ps1` точный путь через `-AfterEffectsExe` и основной номер через `-AfterEffectsMajor`. Установщик проверит выбранную версию и CEP, затем подготовит панель для этой установки. Если версия вне диапазона или требуемый CEP отсутствует, сообщи точную причину.
-- Запусти тот же AE и открой **Window → Extensions → AI B-Roll Assistant**. Проверь подключение Helper, команду **Подключение → Проверить Codex** и чтение композиции. При запросе входа в ChatGPT или сторонний сервис дай монтажёру войти самостоятельно. Magnific, Pinterest и библиотека Trends используют доступы самого монтажёра.
-- Сообщи тег сборки, точные версии AE и CEP, путь установки и фактически пройденные проверки. Сохрани диагностический отчёт по инструкции из ZIP, при изменении исходников сохрани патч.
+После установки откройте ту же версию AE. В **Window → Extensions → AI B-Roll Assistant** проверьте подключение Helper, чтение композиции и **«Подключение → Проверить Codex»**. При входе в сервис монтажёр авторизуется в своей учётной записи. Зафиксируйте коммит, версию AE, версию CEP и результат проверки по инструкции к установщику.

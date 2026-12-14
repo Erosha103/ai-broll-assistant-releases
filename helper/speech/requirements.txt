@@ -1,0 +1,5 @@
+# Python 3.10–3.13. Installs PyTorch and the local alignment dependencies.
+whisperx==3.8.6
+faster-whisper==1.2.1
+# WhisperX 3.8.6 uses the Transformers 4.x Wav2Vec2 API.
+transformers>=4.48,<5

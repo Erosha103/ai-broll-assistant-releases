@@ -1,0 +1,10 @@
+{
+  "version": "1.1.1",
+  "hashes": {
+    "ae-shot-direction": "1025727b736928b66cb1e1b20014b75557c16b26def018d8329971b1175229f1",
+    "ae-frame-composition": "f4a0c8c4bbb515949a96c90157b700c78c953c5247458ec4cee095dd50ec4e5c",
+    "ae-information-design": "3fcec87b4a9268f927c1d74feb13220c8d3e74a656f86a8caaf73720e437d26d",
+    "ae-native": "ec987eb8b16b01b566b2f1daba2cfc9e02509297bb2da1fe9e57c406cc565049",
+    "motion-timing": "89ccf2285b3fffff6e92108698403887d6345010029eff3f36a0626b0ecfd3be"
+  }
+}

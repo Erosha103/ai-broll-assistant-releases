@@ -1,0 +1,30 @@
+# Local credentials, helper state, downloads, and editor files.
+.env
+.env.*
+*.local.json
+launcher-config.json
+B-roll/
+*.part
+node_modules/
+.vscode/
+helper/.venv/
+helper/.local/
+helper/.install-temp/
+**/__pycache__/
+*.pyc
+*-speech.json
+Speech-audio/
+.recovery/
+artifacts/
+exports/
+install-reports/
+helper/motion-knowledge/approved.json
+helper/motion-knowledge/client-styles.json
+Adobe After Effects Auto-Save/
+*.aep
+*.aepx
+*.mp4
+*.mov
+*.wav
+*.zip
+project-config.json
