@@ -1,4 +1,8 @@
-# Инструкция для установочного агента
+# AI B-Roll Assistant
+
+При запросе на разработку или передачу контекста сначала прочитай `docs/CURRENT-HANDOFF-RU.md`. Промпт для нового чата лежит в `docs/START-HERE-NEW-CODEX.md`. Само открытие репозитория не означает запрос на установку.
+
+## Установка и ремонт
 
 Начни с `INSTALL-FROM-GITHUB.md` и `INSTALL-WITH-CODEX.md`. Сверь версию After Effects, коммит GitHub и целостность файлов. При проблеме открытия панели прочитай `.agents/skills/ae-broll-compatibility/SKILL.md`. Для приёмки используй `docs/TESTING.md`.
 

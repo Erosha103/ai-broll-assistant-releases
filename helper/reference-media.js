@@ -267,13 +267,53 @@ async function analyzeAudio(filePath,meta,start,duration,directory,key,signal) {
   return audio;
 }
 
+function distinctFrames(frames){
+  // Remove only interior duplicates of a contiguous hold. Never skip a single-frame change.
+  return frames.filter((f,i)=>!f.digest||frames[i-1]?.digest!==f.digest||frames[i+1]?.digest!==f.digest);
+}
+async function compactSheets({filePath,meta,directory,frames,summary,signal}){
+  const keep=distinctFrames(frames);
+  if(keep.length===frames.length)return null;
+  const [width,height]=summary.analysisSize,size={width,height},out=[];
+  for(let offset=0;offset<keep.length;offset+=MAX_SHEET){
+    signal?.throwIfAborted();
+    const group=keep.slice(offset,offset+MAX_SHEET),indices=group.map(f=>f.index);
+    const columns=Math.min(group.length,width>height?4:6);
+    const token=digest(JSON.stringify([size,indices,group.map(f=>f.digest)])).slice(0,28);
+    const file=path.join(directory,"hold-"+token+".png");
+    const raw=await decode(filePath,meta,indices,size,signal);
+    const stride=width*height*3;
+    if(group.some((f,j)=>digest(raw.subarray(j*stride,(j+1)*stride)).slice(0,24)!==f.digest))
+      throw error("При сокращении повторов изменились кадры. Повторите полный анализ.");
+    const png=await encodeSheet(raw,size,group.length,columns,signal);
+    inspectPng(png);
+    await writeAtomic(file,png);
+    out.push({path:file,columns,indices,times:group.map(f=>f.time),relativeTimes:group.map(f=>f.relativeTime),
+      tileWidth:width,tileHeight:height,sha256:digest(png)});
+  }
+  await assertSource(filePath,meta);
+  return out;
+}
+
+// Context sheet is separate from evidence: only sample frames in the selected range.
+async function overview({filePath,meta,indices,directory,signal}) {
+  await assertSource(filePath,meta);
+  const size=scaled(meta,192),columns=5;
+  const rgb=await decode(filePath,meta,indices,size,signal);
+  const png=await encodeSheet(rgb,size,indices.length,columns,signal);
+  await assertSource(filePath,meta);
+  const sha256=digest(png),file=path.join(directory,"overview-"+sha256.slice(0,24)+".png");
+  await writeAtomic(file,png);
+  return {path:file,sha256,columns,indices};
+}
+
 async function measureVideo({filePath,meta,startFrame,endFrame,originalFps=false,directory,signal,onProgress}) {
   await assertSource(filePath,meta);
   await safeDirectory(directory);
   const indices = selectFrames(meta,startFrame,endFrame,originalFps);
   const start = meta.times[startFrame], duration = seconds((meta.times[endFrame+1] ?? meta.duration)-start);
   const size = scaled(meta,384), stride = size.width * size.height * 3;
-  const key = digest(JSON.stringify([3,meta.fingerprint,startFrame,endFrame,originalFps])).slice(0,24);
+  const key = digest(JSON.stringify([5,meta.fingerprint,startFrame,endFrame,originalFps])).slice(0,24);
   const sheets = [], frames = [];
   let cachedFrames = 0, previous = null;
   for (let offset = 0; offset < indices.length; offset+=MAX_SHEET) {
@@ -319,12 +359,12 @@ async function measureVideo({filePath,meta,startFrame,endFrame,originalFps=false
     await onProgress?.(frames.length,indices.length);
   }
   signal?.throwIfAborted();
-  const {palette,tracks,motion,cuts,events} = summarize(frames,meta);
+  const {palette,tracks,motion,cuts,events,shadows} = summarize(frames,meta);
   const audio = meta.hasAudio ? await analyzeAudio(filePath,meta,start,duration,directory,key,signal) : {present:false};
   await assertSource(filePath,meta);
   const summary = {method:"Decoded RGB regions, center x/y and size in display px, speed px/s. Sample columns: original index, cx, cy, width, height, contrast vs border (0..255, not opacity). Region IDs, cuts and curve fits are estimates.",
     processedFrames:frames.length,sourceFrames:endFrame-startFrame+1,firstFrame:startFrame,lastFrame:endFrame,start,duration,
-    analysisSize:[size.width,size.height],palette,cuts:cuts.slice(0,24),motion,events,
+    analysisSize:[size.width,size.height],transitions:require("./reference-events").transitions(frames).slice(0,48),palette,cuts:cuts.slice(0,24),motion,events,shadows,
     audio:{present:audio.present,peaks:audio.peaks?.slice(0,24),speech:audio.speech,words:audio.words?.slice(0,90)}};
   return {frames,tracks,palette,audio,sheets,summary,cached:cachedFrames===frames.length,cachedFrames};
 }
@@ -354,6 +394,14 @@ async function comparePngs(originalBuffer,reconstructionBuffer,{signal}={}) {
   const [a,b] = await Promise.all([frameRgb(originalBuffer,signal),frameRgb(reconstructionBuffer,signal)]);
   let sum = 0;
   for (let i = 0; i < a.rgb.length; i++) sum += Math.abs(a.rgb[i]-b.rgb[i]);
+  // A small missing digit can disappear in a full-frame average.
+  const tiles=new Float64Array(144);
+  for(let i=0;i<a.rgb.length;i+=3){
+    const n=i/3,slot=Math.floor(n/3072)*12+Math.floor((n%192)/16);
+    for(let c=0;c<3;c++)tiles[slot]+=Math.abs(a.rgb[i+c]-b.rgb[i+c])/768;
+  }
+  const peak=Math.max(...tiles),tile=tiles.indexOf(peak);
+  const worstTile={column:tile%12+1,row:Math.floor(tile/12)+1,mae:Number(peak.toFixed(2))};
   const mae = sum/a.rgb.length;
   let foregroundIoU = null;
   if (a.subject && b.subject) {
@@ -362,9 +410,9 @@ async function comparePngs(originalBuffer,reconstructionBuffer,{signal}={}) {
       Math.max(0,Math.min(ay+ah,by+bh)-Math.max(ay,by));
     foregroundIoU = Number((intersection / (aw*ah+bw*bh-intersection)).toFixed(4));
   }
-  return {meanAbsoluteError:Number(mae.toFixed(3)),similarity:Number((1-mae/255).toFixed(5)),
+  return {worstTile,meanAbsoluteError:Number(mae.toFixed(3)),similarity:Number((1-mae/255).toFixed(5)),
     original:a.subject,reconstruction:b.subject,foregroundIoU,
     ...(a.ambiguous || b.ambiguous ? {regionAmbiguous:true} : {})};
 }
 
-module.exports = {probeVideo,selectFrames,framePng,thumbnails,measureVideo,createPreview,comparePngs};
+module.exports = {overview,compactSheets,distinctFrames,probeVideo,selectFrames,framePng,thumbnails,measureVideo,createPreview,comparePngs};

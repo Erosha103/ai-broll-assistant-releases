@@ -14,9 +14,10 @@ function chooseGuidance(version,ref,stage,brief,installedFonts) {
   const relevant=stageSections[stage];
   const search=stems(brief);
   const required=version.rules.filter(rule=>["required","forbidden"].includes(rule.level));
-  const optional=version.rules.filter(rule=>!required.includes(rule)&&relevant.includes(rule.section))
+  const optional=version.rules.filter(rule=>!(rule.slot.startsWith("measured-")&&rule.confidence==="low")&&!required.includes(rule)&&relevant.includes(rule.section))
     .map(rule=>({rule,score:[...stems([rule.slot,...rule.topics].join(" "))].filter(word=>search.has(word)).length}))
-    .sort((a,b)=>b.score-a.score || relevant.indexOf(a.rule.section)-relevant.indexOf(b.rule.section));
+    .sort((a,b)=>b.score-a.score || relevant.indexOf(a.rule.section)-relevant.indexOf(b.rule.section) ||
+      Number(b.rule.slot.startsWith("measured-"))-Number(a.rule.slot.startsWith("measured-")));
   const fixed=new Set();
   const rules=required.slice();
   const selectedSlots=new Set();

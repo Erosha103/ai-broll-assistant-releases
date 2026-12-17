@@ -443,10 +443,10 @@
         refreshPreview();
         message("Черновик открыт. Реплик: "+preview.cues.length+". Восстановлено правок: "+restored+" из "+edits.size+".");
     }
-    async function apply(operation) {
+    async function apply(operation,automatic) {
         var inv=await AIBrollCEP.captionInventory(), c=inv.composition, s=style(), wanted=value("Scope");
         var replacing=operation==="replace", creating=operation==="create" || replacing;
-        var usesPreview=operation==="text" || creating;
+        var usesPreview=operation==="text" && !automatic || creating;
         var template=Number(value("Template")||0), first=Number(value("First")||1), second=Number(value("Second")||0);
         var opts=usesPreview && preview && preview.options, nested=inv.rows.length || inv.root || inv.nested ? inv.nested : el("Nested").checked;
         var rows=[], native=new Map(inv.rows.map(function(r){return [r.id,r];})), done=0;
@@ -465,6 +465,12 @@
                 var old=replacing ? null : native.get(cue.id);
                 if(creating ? !old : old && within(old))rows.push(Object.assign({},cue,{nativeId:old?old.nativeId:0,template:old?old.template:template}));
             });
+        } else if(automatic?.changes){
+            rows=automatic.changes.map(function(edit){
+                var r=native.get(edit.id);
+                if(!r || r.template || r.text!==edit.from)throw Error("Текст изменился или создан шаблоном.");
+                return Object.assign({},r,{text:edit.to,spans:[]});
+            });
         } else rows=inv.rows.filter(function(r){return within(r) && (operation!=="style" || !r.template);}).map(function(r){return Object.assign({text:" ",spans:[]},r);});
         if(operation==="style" && (s.Letter.length || reference) && rows.some(function(r){return /^s/.test(r.id);}))
             throw Error("Анимация букв применяется к титрам без разделения на отдельные слои слов.");
@@ -472,7 +478,12 @@
             message(operation==="create"?"Все реплики из предпросмотра уже есть в AE. Для правок нажмите «Обновить текст».":"Подходящие слои не найдены.");return;
         }
         var labels={create:"Создать",replace:"Заменить",text:"Обновить текст",style:"Применить оформление",remove:"Удалить"};
-        if(!replacing && !await AIBrollDialog.confirm(c.compName+" · "+labels[operation]+" · реплик: "+rows.length+".",
+        if(automatic){
+            automatic.check();
+            if(inventoryKey(inv)!==automatic.token || (operation==="create" && (inv.root || inv.rows.length)))
+                throw Error("Титры изменились. Проверьте их в полном режиме.");
+        }
+        if(!automatic && !replacing && !await AIBrollDialog.confirm(c.compName+" · "+labels[operation]+" · реплик: "+rows.length+".",
                 {title:"Субтитры в After Effects",acceptLabel:labels[operation]}))return;
         if(!replacing && usesPreview && value("Source")==="speech" && (await speechInputs()).key!==preview.stamp)
             throw Error("Речь изменилась во время подтверждения. Обновите предпросмотр.");
@@ -483,6 +494,7 @@
         var timingById=new Map(operation==="style" && previewValid && shape(preview.comp)===shape(c)
             ? preview.cues.map(function(cue){return [cue.id,cue];}) : []);
         async function batch(action,part) {
+            if(automatic)automatic.check();
             var payload=part.map(function(r){
                 var alla=s.Animation==="alla" && action!=="remove" && action!=="finish";
                 var text=alla && action==="style" ? AIBrollCaptions.allaText(r.text,s.ColumnWidth,allaMeasurement(c,s.Font,s.Size)) : r.text;
@@ -521,10 +533,48 @@
         if(shape(c)!==shape(checked.composition))throw Error("После команды открыта другая композиция. Вернитесь для проверки.");
         var result=new Map(checked.rows.map(function(r){return [r.id,r];}));
         if((replacing && result.size!==rows.length) || rows.slice(0,done).some(function(r){
-            var l=result.get(r.id);return operation==="remove"?!!l:!l || (creating && (l.a!==r.a || l.b!==r.b));
+            var l=result.get(r.id);return operation==="remove"?!!l:!l || (automatic?.changes && l.text!==r.text) || (creating && (l.a!==r.a || l.b!==r.b));
         }))throw Error("Проверка слоёв после команды не совпала. Обновите предпросмотр.");
         message((cancelled?"Остановлено. ":"Готово. ")+labels[operation]+": "+done+". Субтитров в AE: "+checked.rows.length+".","success");
     }
+    function inventoryKey(inv){return JSON.stringify([shape(inv.composition),inv.setToken,inv.rows.map(function(r){return [r.id,r.text];})]);}
+    window.AIBrollAutoCaptions={
+        key:inventoryKey,
+        correct:async function(changes,token,check){
+            if(busy)throw Error("Дождитесь завершения работы с титрами.");
+            busy=true;cancelled=false;stop();updateButtons();
+            try{await apply("text",{changes:changes,token:token,check:check});}
+            finally{busy=false;applying=false;updateButtons();}
+        },
+        presets:function(){return Object.keys(stock).concat(library.custom.map(function(p){return p.name;}));},
+        write:async function(name,target,check,replace,expectedToken){
+            if(busy)throw Error("Субтитры уже обрабатываются.");
+            busy=true;cancelled=false;stop();updateButtons();
+            try {
+                var inv=await AIBrollCEP.captionInventory();
+                target(inv);
+                if(!replace && (inv.root || inv.rows.length))return false;
+                if(replace && inventoryKey(inv)!==expectedToken)throw Error("Титры изменились. Проверьте их и повторите.");
+                var selected=library.custom.find(function(p){return p.name===name;})?.style ||
+                    (Object.prototype.hasOwnProperty.call(stock,name) && stock[name]);
+                if(!selected)throw Error("Выберите существующий стиль субтитров.");
+                el("Source").value="speech";el("Import").hidden=true;
+                el("Range").value="all";el("Mode").value="phrase";el("Template").value="";
+                // Auto creates captions before Motion. Keep stock captions below
+                // the face in a portrait split without overriding a saved style.
+                var automaticStyle=Object.assign({Letter:[]},selected);
+                if(stock[name]===selected && selected.Y===80 && inv.composition.height>inv.composition.width)
+                    automaticStyle.Y=89;
+                setStyle(automaticStyle);catalog(name);
+                await prepare(inv);
+                if(!previewValid || !preview?.cues.length)throw Error("Не удалось собрать титры. Проверьте текст в полном режиме.");
+                // Even for an empty inventory stage all cues as one guarded AE operation.
+                // A stop between ordinary 20-row batches must not leave a partial set.
+                await apply("replace",{token:inventoryKey(inv),check:check});
+                return true;
+            }finally{busy=false;applying=false;updateButtons();}
+        }
+    };
     async function run(fn) {
         if(busy)return;busy=true;cancelled=false;stop();updateButtons();
         try{await fn();}catch(e){message(e.message || String(e),"error");}

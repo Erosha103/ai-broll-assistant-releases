@@ -35,14 +35,17 @@ async function sourceSnapshot(file) {
 
 function speedInput(raw) {
   const composition = cleanComposition(raw?.composition);
-  const layer = cleanLayer(raw?.layer, composition);
+  // The composition may be shorter than the explicitly trimmed layer. Speed
+  // is applied before the render boundary, on the entire selected source range.
+  const layer = cleanLayer(raw?.layer, raw?.layer?.outPoint > composition.durationSeconds ?
+    {...composition, durationSeconds:raw.layer.outPoint} : composition);
   const rate = raw.rate;
   if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 1 || rate > 2) {
     throw new SpeechError("SPEED_RANGE", "Задайте скорость от 1× до 2×.");
   }
   const duration = (layer.sourceEndSeconds - layer.sourceStartSeconds) / rate;
   if (duration < Math.max(0.1, composition.frameDuration) ||
-      layer.compositionStartSeconds + duration > composition.durationSeconds + 1e-6) {
+      layer.compositionStartSeconds + duration > (raw?.fitSpeech === true ? 10800 : composition.durationSeconds) + 1e-6) {
     throw new SpeechError("SPEED_TIMELINE_RANGE", "При этой скорости участок слишком короткий или выходит за конец композиции.");
   }
   return { composition, layer, rate, duration };

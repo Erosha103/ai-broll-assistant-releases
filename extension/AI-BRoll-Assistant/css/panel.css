@@ -128,7 +128,7 @@ button:disabled { cursor: not-allowed; opacity: .52; }
     background: #456a8a;
     color: #fff;
 }
-#connectionTitle, #speechTitle, #captionsTitle, #brollPlanTitle, #brollCards, #brollApplyTitle, #refTitle, #styleTitle {
+#connectionTitle, #editTitle, #speechSpeedTitle, #speechTitle, #captionsTitle, #brollPlanTitle, #brollCards, #brollApplyTitle, #refTitle, #styleTitle {
     scroll-margin-top: 108px;
 }
 
@@ -414,6 +414,18 @@ input:focus, textarea:focus, select:focus, button:focus-visible {
 .broll-context > div > :first-child { color: #a6afb7; }
 .broll-context strong, .broll-context span { overflow-wrap: anywhere; }
 .broll-settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.edit-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr)); gap:7px 12px; margin:8px 0; }
+#editProfile label { margin:0; min-width:0; }
+#editProfile select, #editProfile textarea { margin:4px 0; width:100%; min-width:0; }
+#editProfile .hint, #editPlan { font-size:11px; margin:5px 0; overflow-wrap:anywhere; }
+#editProfile .ref-row { margin:8px 0; }
+#editName { flex:1; min-width:110px; }
+#editStudio { margin:12px 0; scroll-margin-top:120px; }
+#refLearning.client-queue .ref-library, #refLearning.client-queue #refResult,
+#refLearning.client-queue #refMode, #refLearning.client-queue label[for="refMode"] { display:none; }
+.edit-tabs .button[aria-pressed="true"] { background:#385771; border-color:#89b6de; color:#fff; }
+#editReport { border-left:3px solid #89b6de; padding:6px 10px; margin:8px 0; background:#20262c; }
+.motion [data-motion="styleSummary"] { font-size:12px; color:#b5d9fa; overflow-wrap:anywhere; }
 .broll-settings label { margin: 0; }
 .broll-settings select { margin-top: 5px; }
 .broll-model-settings { margin-top: 12px; }
@@ -790,8 +802,25 @@ input:focus, textarea:focus, select:focus, button:focus-visible {
 #refThumbs img { width: 0; flex: 1 1 0; object-fit: cover; min-width: 0; }
 #refSelection { position: absolute; inset: 0 auto 0 0; min-width: 2px; border: 2px solid #6da8dd; box-shadow: 0 0 0 2000px rgba(0,0,0,.65); pointer-events: none; }
 #refSeek { position: absolute; inset: 0; height: 100%; width: 100%; margin: 0; padding: 0; border: none; background: transparent; appearance: none; cursor: ew-resize; }
-#refSeek::-webkit-slider-thumb { appearance: none; width: 3px; height: 50px; background: #ffcf7f; box-shadow: 0 0 5px #141618; }
+#refSeek::-webkit-slider-thumb { appearance: none; width: 3px; height: 50px; opacity: 0; }
 #refSeek:focus-visible { outline-offset: -2px; }
+#refStrip { touch-action: none; user-select: none; }
+.ref-grip { position:absolute; z-index:2; top:0; width:14px; height:100%; padding:0; margin:0;
+    background:#73b9f7; border:1px solid #a0d4ff; border-radius:3px; cursor:ew-resize;
+    transform:translateX(-50%); touch-action:none; box-shadow:0 0 4px #101f2e; }
+.ref-grip::before { content:""; display:block; width:4px; height:12px; margin:auto;
+    border-left:1px solid #103858; border-right:1px solid #103858; }
+.ref-grip:hover, .ref-grip:focus-visible, .ref-grip:active { background:#addbff; outline:1px solid white; outline-offset:-2px; }
+#refStrip.narrow .ref-grip { height:49%; }
+#refStrip.narrow #refRightGrip { top:51%; }
+#refSeek { z-index:1; }
+#refStrip::after { content:""; position:absolute; top:0; bottom:0; width:3px; left:var(--playhead,0%);
+    pointer-events:none; z-index:3; background:#ffb24d; box-shadow:0 0 3px #312110; }
+.ref-range-caption { display:flex; align-items:center; justify-content:space-between; gap:7px; margin:6px 0; font-size:11px; color:#c6cbd0; }
+.ref-range-caption b { color:#94ccff; font-weight:600; }
+.ref-range-caption em { color:#ffc277; font-style:normal; }
+#refResetRange { white-space:nowrap; }
+#refLearning #refCheckpoint { color:#a6d7b0; }
 .ref-bounds, .ref-pair { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
 .ref-bounds label { margin-top: 0; }
 .ref-number { gap: 4px; }

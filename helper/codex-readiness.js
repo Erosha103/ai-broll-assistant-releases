@@ -8,6 +8,7 @@ const MESSAGES = Object.freeze({
   CODEX_WSL_CONFIG_INVALID: "Настройки WSL2 плагина некорректны. Повторите helper/setup-wsl.ps1; авторизацию копировать не требуется.",
   CODEX_WSL_FAILED: "Операция в WSL2 не завершилась. Проверьте установку Linux Codex и безопасный профиль плагина.",
   CODEX_WSL_STOP_FAILED: "Не удалось подтвердить остановку собственного процесса WSL2. Проверьте состояние перед повтором.",
+  CODEX_EDITING_MODEL_UNAVAILABLE: "GPT-6.3 Astra недоступна в Codex плагина. Обновите Codex CLI и проверьте доступ аккаунта к модели.",
   CODEX_NOT_FOUND: "Codex CLI не найден. Проверьте установленный Codex и путь запуска Helper.",
   CODEX_WINDOWS_SANDBOX_UNSUPPORTED: "Для нативного запуска требуется Windows 10 22H2 (сборка 19045) или Windows 11.",
   CODEX_EXEC_ENVIRONMENT_UNVERIFIED: "Codex не подтвердил отсутствие среды выполнения команд. Проверьте версию CLI и настройки отдельного профиля плагина.",
@@ -43,7 +44,7 @@ const ALIASES = Object.freeze({ ETIMEDOUT: "CODEX_TIMEOUT", ENOENT: "CODEX_PROCE
 function codexReadinessFailure(state) {
   // Preserve the exact original guard; truthy strings/numbers are not proof.
   if (state && state.available === true && state.appServerAvailable === true &&
-      state.runtimeSafe === true && state.windowsSandboxSupported !== false &&
+      state.editingModelAvailable !== false && state.runtimeSafe === true && state.windowsSandboxSupported !== false &&
       (state.backend !== "native-no-environment" || state.executionEnvironmentDisabled === true) &&
       (state.authMode || state.authMethod) === "chatgpt") return null;
   const failure = code => ({ code, message: MESSAGES[code] });

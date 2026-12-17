@@ -99,7 +99,13 @@
         if (options.body) { headers["Content-Type"] = "application/json"; }
         if (id) { headers["X-Broll-Operation"] = id; }
         var controller = new AbortController();
-        var timer = window.setTimeout(function () { controller.abort(); }, options.timeout || 30000);
+        var timer;
+        function renew() {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(function () { controller.abort(); }, options.timeout || 30000);
+        }
+        renew();
+        if (options.monitor) options.monitor.renew = renew;
         try {
             var response = await localFetch(HELPER + route, {
                 method: options.method || "GET",
@@ -134,6 +140,7 @@
             }
             throw error;
         } finally {
+            if (options.monitor) delete options.monitor.renew;
             window.clearTimeout(timer);
         }
     }

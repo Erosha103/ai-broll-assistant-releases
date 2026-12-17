@@ -105,27 +105,34 @@ function regions(rgb, width, height, bg, sourceWidth, sourceHeight) {
 function inspectFrame(rgb, previous, size, meta) {
   const {width,height} = size;
   const colors = dominantColors(rgb,width,height);
-  let total = 0, changed = 0;
+  let total = 0, changed = 0, luma=0, left=width, right=-1;
+  for(let p=0;p<rgb.length;p+=3)luma+=rgb[p]*.2126+rgb[p+1]*.7152+rgb[p+2]*.0722;
   if (previous) {
     for (let p = 0; p < rgb.length; p+=3) {
       const delta = Math.abs(rgb[p] - previous[p]) + Math.abs(rgb[p+1] - previous[p+1]) + Math.abs(rgb[p+2] - previous[p+2]);
       total += delta;
       if (delta >= 42) changed++;
+      if(delta>12){const x=p/3%width;left=Math.min(left,x);right=Math.max(right,x);}
     }
   }
   const change = round(total / (rgb.length * 255), 6);
   const changedShare = round(changed / (width * height), 5);
+  const objects=regions(rgb,width,height,colors.background,meta.width,meta.height);
+  const shade=colors.borderShare>.85 ? require("./reference-events").edgeShade(rgb,width,height,objects[0],colors.background) : null;
   return {
-    ...colors, change, changedShare, cutCandidate: change > 0.22 && changedShare > 0.78,
+    ...colors, change, changedShare,luma:round(luma/(width*height),1),
+    band:round(Math.max(0,right-left+1)/width),center:round((right+left+1)/(2*width)),
+    camera:change>.004?require("./reference-events").cameraShift(previous,rgb,width,height):null,
+    cutCandidate: change > 0.22 && changedShare > 0.78,
     digest: createHash("sha256").update(rgb).digest("hex").slice(0,24),
-    regions: regions(rgb,width,height,colors.background,meta.width,meta.height)
+    regions:objects,...(shade?{shade}:{})
   };
 }
 
-function bestCurve(samples) {
+function bestCurve(samples,only) {
   if (samples.length < 3) return {curve:"unknown", confidence:"low"};
   // Fit the principal observed change. Exclude settled holds from the fit.
-  const channels = ["cx","cy","width","height","contrast"];
+  const channels = only?[only]:["cx","cy","width","height","contrast"];
   const strengths = channels.map(key => {
     const values = samples.map(s => s[key]);
     return {key, span:Math.max(...values) - Math.min(...values)};
@@ -176,7 +183,12 @@ function trackRegions(frames, meta) {
         if (score < 0.8 && scale < 2.4) pairs.push({score,track,sample});
       }
     }
-    const claimed = new Set();
+    const claimed = new Set(),choices=new Map();
+    for(const pair of pairs){
+      const old=choices.get(pair.sample);
+      if(old!==undefined && Math.abs(pair.score-old)<0.04)pair.sample.ambiguous=true;
+      choices.set(pair.sample,Math.min(old??Infinity,pair.score));
+    }
     for (const {track,sample} of pairs.sort((a,b) => a.score - b.score)) {
       if (claimed.has(track) || sample.id) continue;
       const prev = track.samples.at(-1), dt = sample.time - prev.time;
@@ -232,12 +244,35 @@ function motionSummary(frames,tracks) {
     const {samples,area,fit,...info} = track;
     const count = Math.min(8,samples.length);
     const points = Array.from({length:count}, (_,i) => samples[Math.round(i*(samples.length-1)/Math.max(1,count-1))]);
-    return {...info,curve:fit.curve,confidence:fit.confidence,motionStart:fit.startFrame,motionEnd:fit.endFrame,
+    const axes={};
+    let turn,score=0;
+    for(const axis of ["cx","cy","width","height","contrast"]){
+      const c=bestCurve(samples,axis);
+      if(!c.axis)continue;
+      axes[axis]={curve:c.curve,from:c.start,to:c.end,rmse:c.normalizedRmse};
+      let lastChange=0;
+      for(let i=1;i<samples.length-1;i++){
+        const v=samples[i][axis],a=samples[lastChange][axis]-v,b=samples[i+1][axis]-v;
+        if(b!==0)lastChange=i;
+        if(a*b>score){score=a*b;turn=samples[i].index;}
+      }
+    }
+    const uncertain=samples.some(s=>s.ambiguous);
+    return {...info,axes,turn,ambiguous:uncertain,curve:fit.curve,confidence:uncertain?"low":fit.confidence,motionStart:fit.startFrame,motionEnd:fit.endFrame,
       color:hex(samples.at(-1).rgb),samples:points.map(p=>[p.index,p.cx,p.cy,p.width,p.height,p.contrast])};
   });
   const events = frames.filter(f => f.change > 0.001).sort((a,b) => b.change - a.change).slice(0,12)
     .sort((a,b)=>a.index-b.index).map(f=>({index:f.index,relativeTime:f.relativeTime,change:f.change}));
-  return {motion, events, cuts:frames.filter(f=>f.cutCandidate).map(f=>f.index)};
+  const shades=frames.filter(f=>f.shade&&f.regions[0]?.id);
+  const shadeCandidates=[];
+  for(const f of shades){
+    const id=f.regions[0].id,side=f.shade.side;
+    let row=shadeCandidates.find(t=>t.id===id&&t.side===side);
+    if(!row && shadeCandidates.length<24){row={id,side,samples:0,extent:0,darkening:0};shadeCandidates.push(row);}
+    if(row){row.samples++;row.extent+=f.shade.extent;row.darkening+=f.shade.darkening;}
+  }
+  const shadows=shadeCandidates.filter(s=>s.samples>=3).map(s=>({...s,extent:round(s.extent/s.samples,1),darkening:round(s.darkening/s.samples,1)}));
+  return {motion, events, shadows, cuts:frames.filter(f=>f.cutCandidate).map(f=>f.index)};
 }
 
 function intervalSummary(frames,tracks) {

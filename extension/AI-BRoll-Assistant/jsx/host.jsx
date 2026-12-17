@@ -191,7 +191,7 @@
         return { position: [x, y], scale: [scale, scale] };
     }
 
-    function removeNewObjects(layer, footage) {
+    function removeNewObjects(layer, footage, box) {
         var problems = [];
         var layerRemoved = layer === null;
         if (layer !== null) {
@@ -201,6 +201,9 @@
             } catch (layerError) {
                 problems.push("не удалось удалить новый слой: " + messageOf(layerError));
             }
+        }
+        if(box && layerRemoved){
+            try{box.remove();}catch(e){problems.push("не удалось удалить раскладку 50/50");layerRemoved=false;}
         }
         if (footage !== null && layerRemoved) {
             try {
@@ -426,9 +429,34 @@
         return speechLayerDetails(comp, selected[0]);
     }
 
-    $.aiBroll.getSelectedSpeechLayer = function () {
+    // Resolve by native layer and source IDs. Selection in AE stays independent.
+    function pinnedSpeech(comp, compId, project, id, sourceId) {
+        if (String(comp.id)!==String(compId) || (app.project.file ? app.project.file.fsName : "")!==project)
+            fail("SPEECH_TARGET_CHANGED", "Сменилась композиция. Проверьте слой речи.");
+        var layer=layerWithId(comp,codexPositiveId(id,"слоя"));
+        if(!layer || !layer.source || String(layer.source.id)!==String(sourceId) || /^AI_BROLL_COMMAND_ID:/.test(String(layer.comment||"")))
+            fail("SPEECH_TARGET_CHANGED","Изменился источник. Выберите слой речи заново.");
+        return layer;
+    }
+    $.aiBroll.getSpeechLayers = function () {
         return respond(function () {
-            return selectedSpeechLayer(activeComp());
+            var comp=activeComp(), rows=[],reason="";
+            for(var i=1;i<=comp.numLayers;i++){
+                var l=comp.layer(i);
+                if(!(l instanceof AVLayer) || !(l.source instanceof FootageItem) || !l.source.hasVideo ||
+                        l.source.mainSource.isStill || /^AI_BROLL_COMMAND_ID:/.test(String(l.comment||""))) continue;
+                try{
+                    var d=speechLayerDetails(comp,l).layer;
+                    rows.push({id:d.id,index:i,name:d.name,sourceId:d.sourceItemId,source:d.sourceName});
+                }catch(e){if(!reason && l.source.hasAudio)reason=e.message || "";}
+            }
+            return {ok:true,compId:comp.id,projectFile:app.project.file?app.project.file.fsName:"",rows:rows,reason:reason};
+        });
+    };
+    $.aiBroll.getSelectedSpeechLayer = function (compId,project,id,sourceId) {
+        return respond(function () {
+            var comp=activeComp();
+            return id ? speechLayerDetails(comp,pinnedSpeech(comp,compId,project,id,sourceId)) : selectedSpeechLayer(comp);
         });
     };
 
@@ -678,8 +706,8 @@
         return null;
     }
 
-    function speechSpeedContext(comp) {
-        var layer = speedSelectedVideo(comp, false);
+    function speechSpeedContext(comp, pinned) {
+        var layer = pinned || speedSelectedVideo(comp, false);
         if (!layer) fail("NO_LAYER_SELECTED", "Выделите один видеослой с речью.");
         var selection = speechLayerDetails(comp, layer);
         var pair = speedPair(comp, layer);
@@ -705,6 +733,8 @@
         var audible = pair ? pair.audio : layer;
         var levels = blocked ? [] : speedLevels(audible).value;
         var data = selection.layer;
+        selection.canFitSpeech = !blocked && comp.numLayers === (pair ? 2 : 1) && !layer.locked &&
+            !comp.usedIn.length && comp.workAreaStart === 0 && Math.abs(comp.workAreaDuration-comp.duration)<0.0001;
         selection.speedBlocked = blocked;
         selection.speedStamp = toJSON([selection.composition.projectFile, comp.id, comp.duration, comp.frameDuration,
             data.id, data.sourceItemId, data.sourcePath, data.sourceDurationSeconds, data.startTime, data.inPoint,
@@ -712,8 +742,35 @@
         return selection;
     }
 
-    $.aiBroll.getSpeechSpeedContext = function () {
-        return respond(function () { return speechSpeedContext(activeComp()); });
+    // Keep the user's custom work range and any other layers intact. A clean
+    // auto composition previews and exports through the last frame of speech.
+    $.aiBroll.fitAutoSpeech = function(stamp,compId,project,id,sourceId){
+        return respond(function(){
+            var comp=activeComp(),layer=pinnedSpeech(comp,compId,project,id,sourceId);
+            var current=speechSpeedContext(comp,layer),before=comp.duration,area=comp.workAreaDuration;
+            if(!current.canFitSpeech || current.speedStamp!==stamp)fail("SPEED_LAYER_CHANGED","Композиция изменилась. Проверьте рабочую область.");
+            var end=Math.ceil(layer.outPoint/comp.frameDuration-0.000001)*comp.frameDuration;
+            if(!positiveFinite(end) || end>10800)fail("SPEED_TIMELINE_RANGE","Проверьте конец слоя с речью.");
+            if(Math.abs(end-area)<0.0001)return current;
+            app.beginUndoGroup("AI B-Roll: рабочая область до конца речи");
+            try{
+                if(end>before)comp.duration=end;
+                comp.workAreaDuration=end;
+                if(Math.abs(comp.workAreaDuration-end)>0.0001)fail("SPEED_TIMELINE_RANGE","Не удалось выставить конец рабочей области.");
+                return speechSpeedContext(comp,layer);
+            }catch(error){
+                comp.workAreaDuration=area;
+                if(comp.duration!==before)comp.duration=before;
+                throw error;
+            }finally{app.endUndoGroup();}
+        });
+    };
+
+    $.aiBroll.getSpeechSpeedContext = function (compId,project,id,sourceId) {
+        return respond(function () {
+            var comp=activeComp();
+            return speechSpeedContext(comp,id && pinnedSpeech(comp,compId,project,id,sourceId));
+        });
     };
 
     function setSpeechSpeedTiming(layer, start, from, to, stretch) {
@@ -765,8 +822,8 @@
             from: from, to: from + (layer.outPoint - from) * scale, stretch: 100, audible: true };
     }
 
-    function speechSpeedUndoTarget(comp) {
-        var video = speedSelectedVideo(comp, true);
+    function speechSpeedUndoTarget(comp,pinned) {
+        var video = pinned || speedSelectedVideo(comp, true);
         if (!(video instanceof AVLayer) || !(video.source instanceof FootageItem)) return null;
         var pair = speedPair(comp, video);
         var snapshot = speedVideoSnapshot(video);
@@ -782,16 +839,16 @@
         ]) };
     }
 
-    $.aiBroll.getSpeechSpeedUndoContext = function () {
+    $.aiBroll.getSpeechSpeedUndoContext = function (compId,project,id,sourceId) {
         return respond(function () {
-            var target = speechSpeedUndoTarget(activeComp());
+            var comp=activeComp(),target = speechSpeedUndoTarget(comp,id && pinnedSpeech(comp,compId,project,id,sourceId));
             return { ok: true, undo: target ? { stamp: target.stamp, blocked: target.blocked, layerName: target.video.name } : null };
         });
     };
 
-    $.aiBroll.undoSpeechSpeed = function (stamp) {
+    $.aiBroll.undoSpeechSpeed = function (stamp,compId,project,id,sourceId) {
         return respond(function () {
-            var comp = activeComp(), target = speechSpeedUndoTarget(comp);
+            var comp = activeComp(), target = speechSpeedUndoTarget(comp,id && pinnedSpeech(comp,compId,project,id,sourceId));
             if (!target || stamp !== target.stamp) fail("SPEED_LAYER_CHANGED", "Выберите видео или WAV, для которого нужно отменить ускорение.");
             if (target.blocked) fail("SPEED_BLOCKED", target.blocked);
             var layer = target.video, audio = target.pair ? target.pair.audio : null;
@@ -821,9 +878,9 @@
         });
     };
 
-    $.aiBroll.applySpeechSpeed = function (stamp, rateValue, filePath, takeId, durationValue) {
+    $.aiBroll.applySpeechSpeed = function (stamp, rateValue, filePath, takeId, durationValue,compId,project,id,sourceId) {
         return respond(function () {
-            var comp = activeComp(), current = speechSpeedContext(comp);
+            var comp = activeComp(), pinned=id && pinnedSpeech(comp,compId,project,id,sourceId), current = speechSpeedContext(comp,pinned);
             if (current.speedBlocked) fail("SPEED_BLOCKED", current.speedBlocked);
             if (current.speedStamp !== stamp) {
                 fail("SPEED_LAYER_CHANGED", "Выбор или тайминг слоя изменился. Подготовьте предпросмотр заново.");
@@ -832,15 +889,15 @@
             if (!isFinite(rate) || rate < 1 || rate > 2 || !/^[A-Za-z0-9_-]{32}$/.test(takeId)) {
                 fail("SPEED_RANGE", "Задайте скорость от 1× до 2× и подготовьте предпросмотр.");
             }
-            var layer = speedSelectedVideo(comp, false), pair = speedPair(comp, layer), old = current.layer;
+            var layer = pinned || speedSelectedVideo(comp, false), pair = speedPair(comp, layer), old = current.layer;
             var oldAudio = pair ? pair.audio : null;
             var original = originalSpeechTiming(layer, pair), before = nativeSpeechTiming(layer), priorMap = speedRemap(layer);
             var savedComment = layer.comment, snapshot = speedVideoSnapshot(layer);
             var from = Math.max(0, old.inPoint);
             var sourceFrom = (from - old.startTime) * 100 / old.stretch;
-            var sourceTo = (Math.min(comp.duration, old.outPoint) - old.startTime) * 100 / old.stretch;
+            var sourceTo = (old.outPoint - old.startTime) * 100 / old.stretch;
             var to = from + (sourceTo - sourceFrom) / rate;
-            if (!isFinite(duration) || to > comp.duration + 1e-6 || sourceFrom < -1e-6 ||
+            if (!isFinite(duration) || to > (current.canFitSpeech ? 10800 : comp.duration) + 1e-6 || sourceFrom < -1e-6 ||
                     sourceTo > old.sourceDurationSeconds + 1e-6 || to - from < Math.max(0.1, comp.frameDuration) ||
                     !closeSpeechTime(to - from, duration)) {
                 fail("SPEED_TIMELINE_RANGE", "Длительность предпросмотра не совпадает с выбранным участком.");
@@ -852,12 +909,16 @@
             }
             var sourceAudio = oldAudio || layer;
             var levels = speedLevels(sourceAudio).value;
-            var imported = null, audio = null, timingStarted = false;
+            var imported = null, audio = null, timingStarted = false, originalDuration=comp.duration;
             app.beginUndoGroup("AI B-Roll: скорость речи");
             try {
                 imported = app.project.importFile(new ImportOptions(file));
                 if (!imported.hasAudio || imported.hasVideo || !closeSpeechTime(imported.duration, duration)) {
                     fail("SPEED_WAV_DURATION", "After Effects прочитал WAV с другой длительностью.");
+                }
+                if(to>originalDuration+1e-6){
+                    comp.duration=Math.ceil(to/comp.frameDuration-0.000001)*comp.frameDuration;
+                    comp.workAreaDuration=comp.duration;
                 }
                 audio = comp.layers.add(imported);
                 audio.name = "Речь " + Number(rate.toFixed(3)) + "× · " + layer.name;
@@ -890,6 +951,7 @@
                     }
                     if (audio) audio.remove();
                     if (imported) imported.remove();
+                    if(comp.duration!==originalDuration){comp.workAreaDuration=originalDuration;comp.duration=originalDuration;}
                     layer.selected = true;
                 } catch (_) {
                     fail("SPEED_ROLLBACK", "Не удалось восстановить исходное состояние. Используйте «Отменить» в After Effects.");
@@ -1064,12 +1126,78 @@
             first.replace(/\//g, "\\").toLowerCase() === second.replace(/\//g, "\\").toLowerCase();
     }
 
+    // A split is a single managed timeline layer. Its two sources stay editable
+    // and can be identified after reload without trusting layer names or indices.
+    function splitTag(id) { return "AI_BROLL_SPLIT:1:"+id; }
+    function upperFrame(comp) {
+        return {width:comp.width,height:Math.floor(comp.height/2),pixelAspect:comp.pixelAspect};
+    }
+    function splitSource(source,id) {
+        return source instanceof CompItem && source.comment===splitTag(id);
+    }
+    function splitMedia(source,id) {
+        if(!splitSource(source,id) || source.numLayers<2)return null;
+        var media=source.layer(2);
+        return media.comment===splitTag(id)+":media" ? media : null;
+    }
+    function makeSplit(comp,speech,timing,id,mode,video) {
+        if(mode!=="split" || comp.height<=comp.width)return null;
+        var length=timing.durationSeconds, stamp;
+        // Preserve the small handles used by the existing seam repair.
+        if(video){
+            var spare=Math.min(video.duration-length,speech.outPoint-timing.endSeconds,comp.duration-timing.endSeconds);
+            length+=Math.max(0,Math.min(3,Math.floor(spare/comp.frameDuration+.0001)))*comp.frameDuration;
+        }
+        stamp=filmPresenter(comp,speech.id,null,timing.startSeconds,length);
+        if(!stamp)return null;
+        var box=app.project.items.addComp("50-50 · "+id,comp.width,comp.height,comp.pixelAspect,length,comp.frameRate);
+        try{
+            box.comment=splitTag(id);
+            var view=filmPresenter(comp,speech.id,box,timing.startSeconds,length,stamp);
+            if(!view)fail("BROLL_LAYOUT_CHANGED","Изменился слой спикера. Повторите вставку.");
+            view.comment=box.comment+":speaker:"+stamp;
+            return box;
+        }catch(e){box.remove();throw e;}
+    }
+    function addSplitMedia(box,source) {
+        var media=box.layers.add(source);
+        media.moveToEnd();media.startTime=0;media.inPoint=0;media.outPoint=box.duration;
+        media.comment=box.comment+":media";
+        if(media.hasAudio)media.audioEnabled=false;
+        return media;
+    }
+    function validSplit(comp,outer,speech,id,timing) {
+        var box=outer.source,media=splitMedia(box,id);
+        if(!media || box.width!==comp.width || box.height!==comp.height || box.pixelAspect!==comp.pixelAspect ||
+            box.useProxy || Math.abs(box.frameDuration-comp.frameDuration)>.000001 ||
+            box.duration<timing.durationSeconds-.0001 || box.duration>timing.durationSeconds+3*comp.frameDuration+.0001 ||
+            !webCleanLayer(outer) || !webStaticTransform(outer,[0,0],[0,0],[100,100]) ||
+            !media.enabled || !webCleanLayer(media) || media.stretch!==100 || (media.hasAudio && media.audioEnabled) ||
+            Math.abs(media.startTime)>.0001 || Math.abs(media.inPoint)>.0001 || Math.abs(media.outPoint-box.duration)>.0001)return false;
+        var view=box.layer(1),map=speedRemap(view),masks=view.property("ADBE Mask Parade");
+        if(!view.enabled || view.source!==speech.source || view.audioEnabled || view.parent || view.guideLayer ||
+            !map || !masks || masks.numProperties!==1 || Math.abs(view.inPoint)>.0001 ||
+            Math.abs(view.outPoint-box.duration)>.0001 || Math.abs(map.from)>.0001 || Math.abs(map.to-box.duration)>.0001)return false;
+        var stamp=filmPresenter(comp,speech.id,null,timing.startSeconds,box.duration);
+        if(!stamp || view.comment!==box.comment+":speaker:"+stamp)return false;
+        var data=speechLayerDetails(comp,speech).layer,from=(timing.startSeconds-data.startTime)*100/data.stretch;
+        return closeSpeechTime(map.sourceFrom,from) && closeSpeechTime(map.sourceTo,from+box.duration*100/data.stretch);
+    }
+    function setSplitLayer(layer,timing) {
+        layer.startTime=timing.startSeconds;layer.inPoint=timing.startSeconds;layer.outPoint=timing.endSeconds;
+        if(layer.hasAudio)layer.audioEnabled=false;
+        webTransform(layer,[0,0],[0,0],[100,100]);
+    }
+
     function plannedLayerInfo(layer, frameDuration) {
         var source = layer instanceof AVLayer ? layer.source : null;
         var file = source instanceof FootageItem ? source.file : null;
         var comment = typeof layer.comment === "string" ? layer.comment : "";
         var signature = /^AI_BROLL_COMMAND_ID:([A-Za-z0-9_-]{8,80})$/.exec(comment);
-        var transform = layer instanceof AVLayer ? layer.property("ADBE Transform Group") : null;
+        var media=signature && splitMedia(source,signature[1]);
+        var asset=media ? media.source : source;
+        if(media && asset instanceof FootageItem)file=asset.file;
+        var transform = layer instanceof AVLayer ? (media || layer).property("ADBE Transform Group") : null;
         var position = transform && transform.property("ADBE Position");
         var scale = transform && transform.property("ADBE Scale");
         return {
@@ -1091,9 +1219,10 @@
             hasAudio: layer instanceof AVLayer ? layer.hasAudio : false,
             audioEnabled: layer instanceof AVLayer ? layer.audioEnabled : false,
             enabled: layer.enabled,
-            sourceWidth: source instanceof FootageItem ? source.width : null,
-            sourceHeight: source instanceof FootageItem ? source.height : null,
-            sourcePixelAspect: source instanceof FootageItem ? source.pixelAspect : null,
+            split: !!media,
+            sourceWidth: asset instanceof FootageItem ? asset.width : null,
+            sourceHeight: asset instanceof FootageItem ? asset.height : null,
+            sourcePixelAspect: asset instanceof FootageItem ? asset.pixelAspect : null,
             position: position && position.value ? [position.value[0], position.value[1]] : null,
             scale: scale && scale.value ? [scale.value[0], scale.value[1]] : null
         };
@@ -1117,6 +1246,7 @@
             for (var j = 1; j <= comp.numLayers; j++) {
                 var possible = comp.layer(j);
                 var possibleSource = possible instanceof AVLayer ? possible.source : null;
+                if(splitSource(possibleSource,commandId))return {status:"conflict",reason:"SPLIT_OWNERSHIP_CHANGED",layer:plannedLayerInfo(possible,comp.frameDuration)};
                 var possibleFile = possibleSource instanceof FootageItem ? possibleSource.file : null;
                 if (possibleFile && sameWindowsPath(possibleFile.fsName, file.fsName) &&
                         Math.round(possible.inPoint / comp.frameDuration) === timing.startFrame &&
@@ -1128,6 +1258,11 @@
             return { status: "absent", reason: null, layer: null };
         }
         var source = found instanceof AVLayer ? found.source : null;
+        if(splitSource(source,commandId)){
+            if(source.numLayers!==2 || !validSplit(comp,found,speechLayer,commandId,timing))
+                return {status:"conflict",reason:"SPLIT_CHANGED",layer:plannedLayerInfo(found,comp.frameDuration)};
+            source=splitMedia(source,commandId).source;
+        }
         var sourceFile = source instanceof FootageItem ? source.file : null;
         var tolerance = comp.frameDuration * 0.0001;
         if (!(found instanceof AVLayer) || !(source instanceof FootageItem) ||
@@ -1191,7 +1326,12 @@
             if (!layer) return { ok: true, status: "absent", commandId: commandId, removalId: removalId };
             if (layer.id === speech.id || layer.locked || layer.comment !== signature || !(layer instanceof AVLayer) || !layer.source || layer.source.id !== sourceId)
                 fail("BROLL_REMOVE_CONFLICT", "Не подтверждена принадлежность слоя этому B-roll.");
-            var source = layer.source;
+            var owner=layer.source,source=owner;
+            if(splitSource(owner,commandId)){
+                var nested=splitMedia(owner,commandId);
+                if(!nested || !nested.source)fail("BROLL_REMOVE_CONFLICT","Изменён источник раскладки 50/50.");
+                source=nested.source;
+            }
             if (String(typeValue) === "web_scene") {
                 if (!(source instanceof CompItem) || source.comment !== "AI_WEB_SCENE:" + commandId + ":scene") fail("BROLL_REMOVE_CONFLICT", "Не подтверждена принадлежность web-сцены.");
             } else if (!(source instanceof FootageItem) || !source.file || !sameWindowsPath(source.file.fsName, String(pathValue))) {
@@ -1204,7 +1344,7 @@
                 layer.remove();
                 // Keep shared footage and all files on disk. An unused imported
                 // item may be removed without affecting any other composition.
-                try { if (source instanceof FootageItem && source.usedIn && source.usedIn.length === 0) source.remove(); } catch (_) {}
+                try { if (owner===source && source instanceof FootageItem && source.usedIn && source.usedIn.length === 0) source.remove(); } catch (_) {}
                 return { ok: true, status: "absent", commandId: commandId, removalId: removalId, removedLayerId: layerId };
             } finally { if (undoOpen) app.endUndoGroup(); }
         });
@@ -1233,7 +1373,7 @@
     }
 
     $.aiBroll.applyPlannedVideo = function (targetCompId, targetProjectFile, targetLayerId,
-            expectedStateToken, path, startFrame, endFrame, commandIdValue, focusXValue, focusYValue) {
+            expectedStateToken, path, startFrame, endFrame, commandIdValue, focusXValue, focusYValue, layoutMode) {
         return respond(function () {
             var comp = codexTargetComp(targetCompId, targetProjectFile, true);
             var speechLayer = layerWithId(comp, codexPositiveId(targetLayerId, "слоя"));
@@ -1280,15 +1420,18 @@
                 if (footage.duration + comp.frameDuration * 0.0001 < timing.durationSeconds) {
                     fail("VIDEO_TOO_SHORT", "Скачанное видео короче утверждённого интервала. Оно не будет растянуто или зациклено.");
                 }
-                layer = comp.layers.add(footage);
+                var box=makeSplit(comp,speechLayer,timing,commandId,layoutMode,footage);
+                var inside=box ? addSplitMedia(box,footage) : null;
+                layer = comp.layers.add(box || footage);
                 if (!layer) {
                     fail("LAYER_CREATE_FAILED", "After Effects не смог создать слой B-roll.");
                 }
                 layer.startTime = timing.startSeconds;
                 layer.inPoint = timing.startSeconds;
                 layer.outPoint = timing.endSeconds;
-                var framing = fitCover(layer, footage, comp, focusX, focusY);
-                var appliedTransform = layer.property("ADBE Transform Group");
+                if(box)setSplitLayer(layer,timing);
+                var framing = fitCover(inside || layer, footage, box ? upperFrame(comp) : comp, focusX, focusY);
+                var appliedTransform = (inside || layer).property("ADBE Transform Group");
                 var appliedPosition = appliedTransform && appliedTransform.property("ADBE Position");
                 var appliedScale = appliedTransform && appliedTransform.property("ADBE Scale");
                 if (!appliedPosition || !appliedScale || !appliedPosition.value || !appliedScale.value ||
@@ -1312,7 +1455,7 @@
                     fail("BROLL_VERIFY_FAILED", "After Effects не подтвердил параметры нового слоя. Проверьте композицию и Undo.");
                 }
             } catch (insertError) {
-                var cleanupProblems = removeNewObjects(layer, footage);
+                var cleanupProblems = removeNewObjects(layer, footage, box);
                 var detail = messageOf(insertError);
                 if (cleanupProblems.length > 0) {
                     detail += " Часть изменений осталась в проекте (" + cleanupProblems.join("; ") + "). Используйте Undo для отката.";
@@ -1345,7 +1488,9 @@
         result.materialType = "image";
         result.expectedWidth = 1080; result.expectedHeight = 1920;
         if (result.status !== "present") { return result; }
-        var layer = layerWithId(comp, result.layer.id), footage = layer.source;
+        var outer=layerWithId(comp,result.layer.id);
+        var layer=splitMedia(outer.source,commandId) || outer,footage=layer.source;
+        if(result.layer.split)comp=upperFrame(comp);
         var transform = layer.property("ADBE Transform Group");
         var anchor = transform.property("ADBE Anchor Point"), position = transform.property("ADBE Position");
         var scale = transform.property("ADBE Scale"), rotation = transform.property("ADBE Rotate Z");
@@ -1382,7 +1527,7 @@
     };
 
     $.aiBroll.applyPlannedImage = function (targetCompId, targetProjectFile, targetLayerId,
-            expectedStateToken, path, startFrame, endFrame, commandIdValue, widthValue, heightValue) {
+            expectedStateToken, path, startFrame, endFrame, commandIdValue, widthValue, heightValue, layoutMode) {
         return respond(function () {
             var comp = codexTargetComp(targetCompId, targetProjectFile, true);
             var speech = layerWithId(comp, codexPositiveId(targetLayerId, "слоя"));
@@ -1408,10 +1553,13 @@
                         !footage.mainSource || !footage.mainSource.isStill || footage.width !== 1080 ||
                         footage.height !== 1920 || footage.pixelAspect !== 1 || footage.useProxy)
                     fail("IMAGE_IMPORT_MISMATCH", "After Effects не подтвердил неподвижный PNG 1080×1920.");
-                layer = comp.layers.add(footage, comp.duration);
+                var box=makeSplit(comp,speech,timing,commandId,layoutMode,null);
+                var inside=box ? addSplitMedia(box,footage) : null;
+                layer=box ? comp.layers.add(box) : comp.layers.add(footage, comp.duration);
                 if (!layer) fail("LAYER_CREATE_FAILED", "After Effects не смог создать слой изображения.");
                 layer.startTime = timing.startSeconds; layer.inPoint = timing.startSeconds; layer.outPoint = timing.endSeconds;
-                fitCover(layer, footage, comp, 0.5, 0.5);
+                if(box)setSplitLayer(layer,timing);
+                fitCover(inside || layer, footage, box ? upperFrame(comp) : comp, 0.5, 0.5);
                 if (layer.hasAudio) layer.audioEnabled = false;
                 placePlannedLayer(layer, anchor);
                 layer.name = "AI Image: " + footage.name;
@@ -1419,7 +1567,7 @@
                 result = plannedImageObservation(comp, speech, file, timing, commandId);
                 if (result.status !== "present") fail("IMAGE_VERIFY_FAILED", "After Effects не подтвердил параметры изображения.");
             } catch (error) {
-                var cleanup = removeNewObjects(layer, footage), detail = messageOf(error);
+                var cleanup = removeNewObjects(layer, footage, box), detail = messageOf(error);
                 if (cleanup.length) detail += " Часть изменений осталась в проекте. Используйте Undo: " + cleanup.join("; ");
                 fail(error && error.code ? error.code : "IMAGE_INSERT_FAILED", detail);
             } finally { if (undoOpen) app.endUndoGroup(); }
@@ -1468,8 +1616,9 @@
                 fail("STALE_CONTEXT", "Композиция изменилась после проверки. Разрыв не исправлен.");
             }
             var layer = layerWithId(comp, previous.layer.id);
-            var footage = layer instanceof AVLayer ? layer.source : null;
-            if (!(footage instanceof FootageItem) || layer.locked ||
+            var media=splitMedia(layer.source,commandId);
+            var footage = layer instanceof AVLayer ? (media || layer).source : null;
+            if (!(footage instanceof FootageItem) || layer.locked || (media && layer.source.duration+0.0001<newTiming.durationSeconds) ||
                     footage.duration + comp.frameDuration * 0.0001 < newTiming.durationSeconds) {
                 fail("VIDEO_TOO_SHORT", "Предыдущий B-roll нельзя продлить: файл слишком короткий или слой заблокирован.");
             }
@@ -1693,6 +1842,29 @@
         for(var i=0;i<layers.length;i++)if(layers[i].id!==excludedId){delete layers[i].index;kept.push(layers[i]);}
         return toJSON([comp.id,comp.width,comp.height,comp.duration,comp.frameDuration,comp.displayStartTime,comp.workAreaStart,comp.workAreaDuration,kept,codexMarkerSummaries(comp)]);
     }
+    // Web placement is planned at the upper viewport size. Fit older approved
+    // captures as a whole so their highlights and camera keys remain intact.
+    function upperWeb(spec){
+        return spec.comp.height>spec.comp.width && !spec.x && !spec.y && spec.w===spec.comp.width && spec.h===Math.floor(spec.comp.height/2);
+    }
+    function webSplitFit(spec){
+        var frame=upperFrame(spec.comp),k=Math.min(frame.width/spec.w,frame.height/spec.h);
+        return {anchor:[spec.w/2,spec.h/2],position:[frame.width/2,frame.height/2],scale:[k*100,k*100],
+            pad:Math.abs(spec.w*k-frame.width)>.01 || Math.abs(spec.h*k-frame.height)>.01};
+    }
+    function webSplitBackdrop(box){
+        var bg=box.layers.addShape();
+        bg.name="Фон сайта";bg.comment=box.comment+":backdrop";bg.moveToEnd();
+        var root=bg.property("ADBE Root Vectors Group");
+        root.addProperty("ADBE Vector Shape - Rect").property("ADBE Vector Rect Size").setValue([box.width,box.height]);
+        var fill=root.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color");
+        fill.setValue(webNativeColor(fill,[.965,.965,.965]));
+        webTransform(bg,[0,0],[box.width/2,box.height/2],[100,100]);
+    }
+    function webViewport(layer,id){
+        var media=splitMedia(layer.source,id);
+        return media ? media.source : layer.source;
+    }
     function inspectWebScene(spec) {
         var layer = null, signature = plannedComment(spec.commandId), i;
         for (i = 1; i <= spec.comp.numLayers; i++) {
@@ -1700,7 +1872,7 @@
             if (l.comment === signature) {
                 if (layer) return { ok: true, status: "conflict", reason: "DUPLICATE_COMMAND_ID" };
                 layer = l;
-            } else if (l instanceof AVLayer && l.source instanceof CompItem && l.source.comment === webTag(spec.commandId, "scene")) {
+            } else if (l instanceof AVLayer && l.source instanceof CompItem && (l.source.comment === webTag(spec.commandId, "scene") || splitSource(l.source,spec.commandId))) {
                 return { ok: true, status: "conflict", reason: "WEB_OWNERSHIP_CHANGED" };
             }
         }
@@ -1708,13 +1880,23 @@
         var result = { ok: true, status: "conflict", reason: "WEB_SCENE_CHANGED", commandId: spec.commandId, layerId: layer.id, visualVerified: false };
         result.reason = "WEB_OUTER_STRUCTURE";
         var scene = layer instanceof AVLayer ? layer.source : null, epsilon = spec.comp.frameDuration * 0.0001;
-        if (!(scene instanceof CompItem) || scene.comment !== webTag(spec.commandId,"scene") || scene.numLayers !== 1 ||
-                scene.width !== spec.w || scene.height !== spec.h || scene.pixelAspect!==1 || Math.abs(scene.duration-spec.timing.durationSeconds)>epsilon || Math.abs(scene.frameDuration-spec.comp.frameDuration)>epsilon ||
+        if(splitSource(scene,spec.commandId)){
+            var fit=webSplitFit(spec),media=splitMedia(scene,spec.commandId);
+            if(!media || scene.numLayers!==(fit.pad?3:2) || (fit.pad && scene.layer(3).comment!==scene.comment+":backdrop") ||
+                !validSplit(spec.comp,layer,spec.speech,spec.commandId,spec.timing) ||
+                !webStaticTransform(media,fit.anchor,fit.position,fit.scale))return result;
+            result.split=true;
+            scene=media.source;
+        }
+        var expanded=!result.split && upperWeb(spec) && scene instanceof CompItem && scene.numLayers===2 &&
+            scene.layer(2).comment===scene.comment+":backdrop" && scene.layer(2).enabled;
+        if (!(scene instanceof CompItem) || scene.comment !== webTag(spec.commandId,"scene") || scene.numLayers !== (expanded?2:1) ||
+                scene.width !== spec.w || scene.height !== (expanded?spec.comp.height:spec.h) || scene.pixelAspect!==1 || Math.abs(scene.duration-spec.timing.durationSeconds)>epsilon || Math.abs(scene.frameDuration-spec.comp.frameDuration)>epsilon ||
                 layer.index >= spec.speech.index || !layer.enabled || layer.stretch !== 100 || !webCleanLayer(layer) ||
                 Math.abs(layer.inPoint-spec.timing.startSeconds)>epsilon || Math.abs(layer.outPoint-spec.timing.endSeconds)>epsilon ||
                 Math.abs(layer.startTime-spec.timing.startSeconds)>epsilon) return result;
         result.reason = "WEB_OUTER_TRANSFORM";
-        if (!webStaticTransform(layer,[0,0],[spec.x,spec.y],[100,100])) return result;
+        if (!result.split && !webStaticTransform(layer,[0,0],[spec.x,spec.y],[100,100])) return result;
         var moving = scene.layer(1), content = moving.source;
         result.reason = "WEB_CONTENT_STRUCTURE";
         if (!(content instanceof CompItem) || content.comment !== webTag(spec.commandId,"content") || content.width !== spec.width || content.height !== spec.height || content.pixelAspect!==1 || Math.abs(content.frameDuration-spec.comp.frameDuration)>epsilon || content.numLayers !== spec.rects.length + 1 || !moving.enabled || moving.stretch !== 100 || !webCleanLayer(moving) || Math.abs(content.duration-spec.timing.durationSeconds)>epsilon || Math.abs(moving.inPoint)>epsilon || Math.abs(moving.startTime)>epsilon || Math.abs(moving.outPoint-spec.timing.durationSeconds)>epsilon) return result;
@@ -1794,7 +1976,9 @@
         return respond(function () { return inspectWebScene(webSpec(args, false)); });
     };
     function webExclusiveMotionOwner(spec, layer) {
-        var scene = layer.source, moving = scene.layer(1), content = moving.source;
+        var scene=webViewport(layer,spec.commandId),moving=scene.layer(1),content=moving.source;
+        var box=scene===layer.source ? null : layer.source;
+        if(box && (box.layer(2).locked || box.layer(1).locked))return false;
         var sceneUses = 0, contentUses = 0;
         // Updating a shared precomp would also modify unrelated compositions.
         // Inspect references across the project, not only the active timeline.
@@ -1804,9 +1988,10 @@
             for (var j = 1; j <= item.numLayers; j++) {
                 var candidate = item.layer(j);
                 if (!(candidate instanceof AVLayer)) continue;
+                if(box && candidate.source && candidate.source.id===box.id && (item.id!==spec.comp.id || candidate.id!==layer.id))return false;
                 if (candidate.source && candidate.source.id === scene.id) {
                     sceneUses++;
-                    if (item.id !== spec.comp.id || candidate.id !== layer.id) return false;
+                    if (item.id !== (box?box.id:spec.comp.id) || candidate.id !== (box?box.layer(2).id:layer.id)) return false;
                 }
                 if (candidate.source && candidate.source.id === content.id) {
                     contentUses++;
@@ -1859,7 +2044,7 @@
                 present.checked.otherInspectedStateUnchanged = true;
                 return present;
             }
-            var otherState = webOtherState(next.comp, null), moving = layer.source.layer(1), undo = false;
+            var otherState = webOtherState(next.comp, null), moving = webViewport(layer,next.commandId).layer(1), undo = false;
             if (layer.locked || moving.locked) fail("WEB_MOTION_LOCKED", "Web-сцена заблокирована в AE. Обновление движения остановлено.");
             var transform = moving.property("ADBE Transform Group"), savedKeys = [], savedStrokes = [];
             for (i = 1; i <= previous.keys.length; i++) {
@@ -1904,7 +2089,9 @@
         });
     };
     $.aiBroll.applyWebScene = function () {
-        var args = arguments;
+        var args=[],layoutMode=null;
+        for(var p=0;p<arguments.length;p++)args.push(arguments[p]);
+        if(args[args.length-1]==="split" || args[args.length-1]==="expand")layoutMode=args.pop();
         return respond(function () {
             var spec = webSpec(args,true), existing = inspectWebScene(spec);
             if (existing.status === "present") { existing.status = "already_applied"; return existing; }
@@ -1950,7 +2137,26 @@
                 var scene=app.project.items.addComp("WEB_SCENE "+spec.commandId,spec.w,spec.h,1,spec.timing.durationSeconds,fps);created.push(scene);scene.comment=webTag(spec.commandId,"scene");
                 var moving=scene.layers.add(content); moving.name="WEB_CONTENT"; webTransform(moving,[0,0],[0,0],[100,100]);
                 webWriteMotionKeys(moving,spec.keys,spec.motionMode,spec.comp.frameDuration);
-                outer=spec.comp.layers.add(scene);outer.name="AI B-roll Web: "+spec.file.name;outer.comment=plannedComment(spec.commandId);outer.startTime=spec.timing.startSeconds;outer.inPoint=spec.timing.startSeconds;outer.outPoint=spec.timing.endSeconds;webTransform(outer,[0,0],[spec.x,spec.y],[100,100]);if(outer.hasAudio)outer.audioEnabled=false;
+                var box=makeSplit(spec.comp,spec.speech,spec.timing,spec.commandId,layoutMode,null);
+                if(box){
+                    created.push(box);
+                    var viewport=addSplitMedia(box,scene),fit=webSplitFit(spec);
+                    webTransform(viewport,fit.anchor,fit.position,fit.scale);
+                    if(fit.pad)webSplitBackdrop(box);
+                }
+                // Keep the original camera path. Show more page below it when
+                // a prepared upper viewport is now assigned a full frame.
+                else if(layoutMode && upperWeb(spec)){
+                    scene.height=spec.comp.height;
+                    webSplitBackdrop(scene);
+                }
+                outer=spec.comp.layers.add(box || scene);
+                outer.name="AI B-roll Web: "+spec.file.name;outer.comment=plannedComment(spec.commandId);
+                if(box)setSplitLayer(outer,spec.timing);
+                else{
+                    outer.startTime=spec.timing.startSeconds;outer.inPoint=spec.timing.startSeconds;outer.outPoint=spec.timing.endSeconds;
+                    webTransform(outer,[0,0],[spec.x,spec.y],[100,100]);if(outer.hasAudio)outer.audioEnabled=false;
+                }
                 placePlannedLayer(outer, anchor);
                 var checked=inspectWebScene(spec); if(checked.status!=="present")fail("WEB_VERIFY_FAILED","AE не подтвердил параметры новой web-сцены. Проверка: " + checked.reason + ".");
                 if(webOtherState(spec.comp,outer.id)!==otherState)fail("WEB_OTHER_STATE_CHANGED","Изменились проверяемые данные других слоёв; web-сцена отменена.");
@@ -2862,9 +3068,51 @@
         });
     };
 
+    // A read-only probe first, then a new, silent view of the verified source
+    // inside the staged Motion comp. Never move, split or retime the master.
+    function filmPresenter(comp,id,inner,start,duration,expected) {
+        if(comp.height<=comp.width || !(id>0) || !(duration>0))return null;
+        var l=layerWithId(comp,id);
+        if(!l || !l.enabled || l.guideLayer || l.parent || l.threeDLayer ||
+            l.property("ADBE Mask Parade").numProperties || l.property("ADBE Effect Parade").numProperties)return null;
+        var data=speechLayerDetails(comp,l).layer,src=l.source,epsilon=comp.frameDuration*.51;
+        var from=(start-data.startTime)*100/data.stretch,to=from+duration*100/data.stretch;
+        if(start<l.inPoint-epsilon || start+duration>l.outPoint+epsilon ||
+            from < -epsilon || to>src.duration+epsilon*100/data.stretch)return null;
+        var stamp=[l.id,src.id,src.width,src.height,src.pixelAspect,l.inPoint,l.outPoint,
+            data.startTime,data.stretch,src.duration].join("/");
+        if(!inner)return stamp;
+        if(stamp!==expected)return null;
+        var w=inner.width,cut=Math.floor(inner.height/2),h=inner.height-cut,aspect=src.pixelAspect/inner.pixelAspect;
+        var zoom=Math.max(w/(src.width*aspect),h/src.height),boxW=w/(zoom*aspect),boxH=h/zoom;
+        // Keep headroom and reserve the lower part for the caption baseline.
+        var x=(src.width-boxW)/2,y=(src.height-boxH)*.51;
+        var p=inner.layers.add(src);
+        p.name="Спикер · нижняя половина";
+        p.audioEnabled=false;
+        setSpeedRemap(p,{from:0,to:inner.duration,sourceFrom:from,sourceTo:to});
+        webTransform(p,[src.width/2,y+boxH/2],[w/2,cut+h/2],[zoom*100,zoom*100]);
+        var mask=p.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"),shape=new Shape();
+        shape.vertices=[[x,y],[x+boxW,y],[x+boxW,y+boxH],[x,y+boxH]];
+        shape.inTangents=[[0,0],[0,0],[0,0],[0,0]];
+        shape.outTangents=[[0,0],[0,0],[0,0],[0,0]];
+        shape.closed=true;
+        mask.property("ADBE Mask Shape").setValue(shape);
+        if(p.audioEnabled || !p.enabled || p.source.id!==src.id)return null;
+        return p;
+    }
+    // Only move the new film graphic. Never reorder the editor's layers or split a matte.
+    function placeFilmGraphic(master, graphic) {
+        if (graphic.index !== 1 || master.numLayers < 2 || capTag(master.layer(2)) !== "overlay") return;
+        var overlay = capState(master).overlay;
+        if (overlay.hasTrackMatte || overlay.isTrackMatte) capFail("Проверьте маску слоя субтитров перед вставкой Motion.");
+        graphic.moveAfter(overlay);
+        if (graphic.index !== overlay.index + 1) capFail("Не удалось расположить Motion под субтитрами.");
+    }
+
     // Resolve the sibling once: $.fileName during a later CEP call need not be host.jsx.
     if (typeof aiBrollMotionFactory === "function") {
-        aiBrollMotionFactory($.aiBroll, respond, fail, activeComp, toJSON, webNativeVector, webNativeColor);
+        aiBrollMotionFactory($.aiBroll, respond, fail, activeComp, toJSON, webNativeVector, webNativeColor, placeFilmGraphic, filmPresenter);
     } else if (!$.aiBroll.motionApply && typeof $.evalFile === "function" && $.fileName) {
         var motionPath = new File(new File($.fileName).parent.fsName + "/motion.jsx");
         function loadMotion(method) {
@@ -2873,7 +3121,7 @@
                     if (!motionPath.exists) fail("MOTION_HOST_MISSING", "Переустановите панель: отсутствует motion.jsx.");
                     var install = $.evalFile(motionPath);
                     if (typeof install !== "function") fail("MOTION_HOST_LOAD", "AE не смог загрузить модуль Motion Graphics.");
-                    install($.aiBroll, respond, fail, activeComp, toJSON, webNativeVector, webNativeColor);
+                    install($.aiBroll, respond, fail, activeComp, toJSON, webNativeVector, webNativeColor, placeFilmGraphic, filmPresenter);
                     return null;
                 });
                 return loaded === "null" ? $.aiBroll[method](argument) : loaded;

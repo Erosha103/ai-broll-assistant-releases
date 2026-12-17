@@ -3,10 +3,12 @@
     "use strict";
 
     var HOST_METHODS = {
+        getSpeechLayers: true,
         getSelectedSpeechLayer: true,
         getSpeechWorkspaceContext: true,
         getSpeechSourceContext: true,
         getSpeechSpeedContext: true,
+        fitAutoSpeech: true,
         getSpeechSpeedUndoContext: true,
         applySpeechSpeed: true,
         undoSpeechSpeed: true,
@@ -24,6 +26,7 @@
         motionRepair: true,
         motionFinishReview: true,
         referenceReconstruct: true,
+        referenceFrame: true,
         motionStyleTestTarget: true,
         referenceFileDialog: true,
         getCodexContext: true,
@@ -77,7 +80,7 @@
             var timer = global.setTimeout(function () {
                 if (!finished) {
                     finished = true;
-                    if (global.AIBrollDiagnostics && method !== "getSelectedSpeechLayer" && method !== "getSpeechWorkspaceContext" &&
+                    if (global.AIBrollDiagnostics && method !== "getSpeechLayers" && method !== "getSelectedSpeechLayer" && method !== "getSpeechWorkspaceContext" &&
                             method !== "getSpeechSpeedContext" && method !== "getSpeechSpeedUndoContext") {
                         global.AIBrollDiagnostics.write("host_error", "unknown", { code: "HOST_TIMEOUT" });
                     }
@@ -150,17 +153,30 @@
         return args;
     }
 
+    async function speechCall(method,values,timeout,pin){
+        var args=[];
+        if(global.AIBrollSpeechLayer){
+            try{args=await global.AIBrollSpeechLayer.args(method==="getSpeechSpeedContext" || pin);}
+            catch(e){
+                // Keep native undo available for an explicitly selected damaged speed pair.
+                if(e.code!=="NO_LAYER_SELECTED" || (method!=="getSpeechSpeedUndoContext" && method!=="undoSpeechSpeed"))throw e;
+            }
+        }
+        return call(method,(values||[]).concat(args),timeout);
+    }
     global.AIBrollCEP = {
+        getSpeechLayers: function(){return call("getSpeechLayers",[]);},
         available: function () {
             return !!(global.__adobe_cep__ && typeof global.__adobe_cep__.evalScript === "function");
         },
-        getSelectedSpeechLayer: function () { return call("getSelectedSpeechLayer", []); },
-        getSpeechSpeedContext: function () { return call("getSpeechSpeedContext", []); },
-        getSpeechSpeedUndoContext: function () { return call("getSpeechSpeedUndoContext", []); },
+        getSelectedSpeechLayer: function (pin) { return speechCall("getSelectedSpeechLayer", [], undefined, pin===true); },
+        fitAutoSpeech: function (stamp) { return speechCall("fitAutoSpeech",[stamp]); },
+        getSpeechSpeedContext: function () { return speechCall("getSpeechSpeedContext", []); },
+        getSpeechSpeedUndoContext: function () { return speechCall("getSpeechSpeedUndoContext", []); },
         applySpeechSpeed: function (stamp, take) {
-            return call("applySpeechSpeed", [stamp, take.rate, take.path, take.id, take.duration], 60000);
+            return speechCall("applySpeechSpeed", [stamp, take.rate, take.path, take.id, take.duration], 60000);
         },
-        undoSpeechSpeed: function (stamp) { return call("undoSpeechSpeed", [stamp], 60000); },
+        undoSpeechSpeed: function (stamp) { return speechCall("undoSpeechSpeed", [stamp], 60000); },
         getSpeechWorkspaceContext: function () { return call("getSpeechWorkspaceContext", []); },
         getSpeechSourceContext: function (compId, projectFile, layerId) {
             return call("getSpeechSourceContext", [compId, projectFile, layerId]);
@@ -175,6 +191,7 @@
         motionAudit: function (payload) { return call("motionAudit", [JSON.stringify(payload)], 120000); },
         motionRepair: function (payload) { return call("motionRepair", [JSON.stringify(payload)], 120000); },
         motionFinishReview: function (payload) { return call("motionFinishReview", [JSON.stringify(payload)]); },
+        referenceFrame: function(payload) { return call("referenceFrame", [JSON.stringify(payload)], 30000); },
         referenceReconstruct: function (payload) { return call("referenceReconstruct", [JSON.stringify(payload)], 180000); },
         captionFonts: function () { return call("captionFonts", []); },
         captionLetterStyle: function () { return call("captionLetterStyle", []); },
@@ -221,9 +238,9 @@
                 command.startFrame, command.endFrame, command.commandId,
                 command.focusX === undefined ? 0.5 : command.focusX,
                 command.focusY === undefined ? 0.5 : command.focusY
-            ], 120000);
+            ].concat(command.split===true ? ["split"] : []), 120000);
         },
-        applyWebScene: function (command) { return call("applyWebScene", webArguments(command), 120000); },
+        applyWebScene: function (command) { return call("applyWebScene", webArguments(command).concat(command.split===true ? ["split"] : command.expand===true ? ["expand"] : []), 120000); },
         readPlannedImage: function (command) {
             return call("readPlannedImage", [command.targetCompId, command.targetProjectFile,
                 command.targetLayerId, command.path, command.startFrame, command.endFrame,
@@ -235,7 +252,7 @@
                 command.targetLayerId, command.expectedStateToken, command.path,
                 command.startFrame, command.endFrame, command.commandId,
                 command.expectedWidth === undefined ? 1080 : command.expectedWidth,
-                command.expectedHeight === undefined ? 1920 : command.expectedHeight], 120000);
+                command.expectedHeight === undefined ? 1920 : command.expectedHeight].concat(command.split===true ? ["split"] : []), 120000);
         },
         readWebScene: function (command) { return call("readWebScene", webArguments(command), 60000); },
         updateWebSceneMotion: function (previousCommand, nextCommand) {

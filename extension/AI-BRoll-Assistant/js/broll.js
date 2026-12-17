@@ -212,6 +212,7 @@
             style: el("brollStyle").value };
     }
     function saveSettings() {
+        if (window.AIBrollProfile?.selected()) return;
         try { var value = settings();
             window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(value)); } catch (_) { /* optional */ }
     }
@@ -557,14 +558,14 @@
             state.plan.mode !== "live";
     }
     function updateScopeControls(blocked) {
-        [["brollFirstHalfButton", "first_half"], ["brollSecondHalfButton", "second_half"]].forEach(function (entry) {
+        [["brollFullButton","full"], ["brollFirstHalfButton", "first_half"], ["brollSecondHalfButton", "second_half"]].forEach(function (entry) {
             var control = el(entry[0]);
             if (control) { control.disabled = !!blocked; control.setAttribute("aria-pressed", state.planningScope === entry[1] ? "true" : "false"); }
         });
-        el("brollCreateButton").textContent = state.planningScope === "second_half" ? "Создать план второй половины" : "Создать план первой половины";
+        el("brollCreateButton").textContent = state.planningScope === "full" ? "Создать план всего ролика" : state.planningScope === "second_half" ? "Создать план второй половины" : "Создать план первой половины";
         var hint = el("brollRangeHint");
         if (hint) {
-            var part = state.planningScope === "second_half" ? "Вторая половина" : "Первая половина";
+            var part = state.planningScope === "full" ? "Весь ролик" : state.planningScope === "second_half" ? "Вторая половина" : "Первая половина";
             var range = state.plan && state.plan.speechCoverage;
             hint.textContent = part + (range && typeof range.startSeconds === "number" && typeof range.endSeconds === "number"
                 ? ": " + formatTime(range.startSeconds) + " – " + formatTime(range.endSeconds) : " речи выбранного слоя") +
@@ -609,10 +610,10 @@
                 try { await loadStoredAlignment(); } catch (_) { /* A read failure must not switch the selected half back. */ }
                 if (PENDING[response.plan.status] || webPending()) { schedulePoll(); }
                 else if (response.plan.status === "ready") {
-                    setStatus("Открыт сохранённый план " + (scope === "second_half" ? "второй" : "первой") + " половины. Новый анализ не выполнялся.", "success");
+                    setStatus("Открыт сохранённый план " + (scope === "full" ? "всего ролика" : scope === "second_half" ? "второй половины" : "первой половины") + ". Новый анализ не выполнялся.", "success");
                 }
             } else {
-                setStatus("Для " + (scope === "second_half" ? "второй" : "первой") + " половины пока нет плана. Нажмите «Создать план». План другой половины сохранён.", "info");
+                setStatus("Для " + (scope === "full" ? "всего ролика" : scope === "second_half" ? "второй половины" : "первой половины") + " пока нет плана. Нажмите «Создать план». Остальные планы сохранены.", "info");
             }
             void refreshSource();
         } catch (error) {
@@ -651,14 +652,40 @@
     }
     var renderedCards = {}, renderedPlanId = null;
     var motionCards = {};
+    // Derive the rhythm from timeline order, not the order of clicks or retries.
+    function splitSlide(plan,item) {
+        if(!plan.sourceLayer?.id || !plan.targetProjectFile || plan.composition.height<=plan.composition.width)return false;
+        // One timeline rhythm across sources, including each frame of an image
+        // series. Speaker-only intervals and skipped cards are not cutaways.
+        if(!item || item.materialType==="none" || item.decision==="skipped")return false;
+        var actual=item.insertion?.report?.actual;
+        if(item.insertion?.status==="inserted" && actual && !isMotion(item))
+            return !!(actual.observation?.split || actual.layer?.split);
+        var before=plan.suggestions.filter(r=>r.materialType!=="none" && r.decision!=="skipped" && r.startFrame<item.startFrame);
+        return before.length%2===0;
+    }
     function motionSpec(plan, item) {
         return {
+            split:splitSlide(plan,item),
+            planStyle: plan.editingProfile?.style,
+            film: function () {
+                if (!plan.sourceLayer?.id || !plan.targetProjectFile) return null;
+                var rows = plan.suggestions.filter(function(row){return isMotion(row) || row.id===item.id;});
+                var index = rows.indexOf(item);
+                var story = rows.filter(function(row,i){
+                    return i===0 || i===rows.length-1 || Math.abs(i-index)<=3;
+                }).map(function(row){
+                    return [row.startFrame,row.endFrame,String(row.spokenText||"").slice(0,150),
+                        String(row.visualDescription||"").slice(0,160)];
+                });
+                return {plan:plan.id,layer:plan.sourceLayer.id,client:window.AIBrollProfile?.client()||plan.editingProfile?.client||"",story:story};
+            },
             sceneId: "motion-" + plan.id + "-" + item.id,
             target: { compId: plan.composition.id, projectFile: plan.targetProjectFile },
             width: plan.composition.width, height: plan.composition.height, frameDuration: plan.composition.frameDuration,
             startFrame: item.startFrame, endFrame: item.endFrame,
             speech: String(item.spokenText || "").slice(0, 2300),
-            goal: explanation(item, "reason"),
+            goal: (item.materialTypeOverride && isMotion(item) ? "Создай самостоятельную графическую иллюстрацию по смыслу речи. Не имитируй скриншот, документ или доказательство. " : "") + explanation(item, "reason"),
             initialIdea: !item.materialTypeOverride || item.materialVariants && item.materialVariants.motion
                 ? explanation(item, "visualDescription") : "",
             begin: function () {
@@ -724,7 +751,7 @@
                 var signature = JSON.stringify([item, index, state.busy, state.searchingAll, state.batchRunning,
                     webPending(), state.cardErrors[item.id], state.localOperation, videoOperation(item), fallbackOperation(item),
                     !!state.webOperations[state.plan.id + ":" + item.id], !!(state.photoQueue && state.photoQueue.advancing && state.photoQueue.currentId === item.id),
-                    state.webSupported, seriesKeys[item.generationReferenceId || item.id], motionInserted(item)]);
+                    state.webSupported, seriesKeys[item.generationReferenceId || item.id], motionInserted(item), splitSlide(plan,item)]);
                 var previous = renderedCards[item.id];
                 // Keep untouched cards mounted during polling, including focus,
                 // selected frames, open controls and pending image requests.
@@ -822,6 +849,7 @@
         warningNode.textContent = warnings.join(". ");
     }
     function renderPlan(plan, background) {
+        window.AIBrollProfile?.currentPlan(plan);
         var previous = state.plan;
         if (!plan || !previous || previous.id !== plan.id) { state.completedPhase = ""; }
         var finishedPlanning = plan && previous && previous.id === plan.id &&
@@ -843,7 +871,7 @@
                 state.scopeAlignment = null;
             }
             state.scopeTarget = nextTarget;
-            if (plan.planningScope === "first_half" || plan.planningScope === "second_half") { state.planningScope = plan.planningScope; }
+            if (plan.planningScope === "full" || plan.planningScope === "first_half" || plan.planningScope === "second_half") { state.planningScope = plan.planningScope; }
         }
         var badge = el("brollModeBadge");
         badge.textContent = "ПЛАН МОНТАЖА";
@@ -953,6 +981,11 @@
         if (item.materialType === "none") {
             card.appendChild(node("p", "hint", explanation(item, "reason") || "На этом фрагменте сохраняем исходный кадр."));
             return card;
+        }
+        if(!isMotion(item) && item.decision!=="skipped" && state.plan.composition.height>state.plan.composition.width){
+            var layoutHint=node("p","hint",splitSlide(state.plan,item) ? "50/50 · вставка сверху, спикер снизу" : "Вставка на весь экран");
+            layoutHint.setAttribute("data-broll-layout",splitSlide(state.plan,item)?"split":"full");
+            card.appendChild(layoutHint);
         }
         var metadata = disclosure(item, "context", "Текст, обоснование и время");
         metadata.appendChild(node("p", "broll-speech", "Речь: " + String(item.spokenText || "—")));
@@ -1083,17 +1116,18 @@
     var libraryThumbs = {};
     async function chooseLibraryClient(force) {
         var planId = state.plan.id;
-        if (state.plan.clientBinding && !force) return true;
+        if (state.plan.clientBinding && !force && (!window.AIBrollProfile || window.AIBrollProfile.matches(state.plan.targetProjectFile,state.plan.clientBinding))) return true;
         var health = await AIBrollHelper.requestJson('/health', { timeout: 5000 });
         if (!health || health.clientMedia !== 'trends-library-v1') throw new Error('Обновите и перезапустите Helper: нужен модуль библиотеки клиента.');
         var context = await AIBrollHelper.requestJson(planPath() + '/library/client', { timeout: 60000 });
         if (!state.plan || state.plan.id !== planId) return false;
-        if (context.binding && !force) { state.plan.clientBinding = context.binding; return true; }
+        if (context.binding && !force && (!window.AIBrollProfile || window.AIBrollProfile.matches(state.plan.targetProjectFile,context.binding))) { state.plan.clientBinding = context.binding; return true; }
         if (!window.AIBrollDialog || typeof window.AIBrollDialog.chooseClient !== 'function') throw new Error('Перезагрузите панель: окно выбора клиента не загрузилось.');
         var client = await window.AIBrollDialog.chooseClient(context.clients || [], context.binding && context.binding.clientId);
         if (!client || !state.plan || state.plan.id !== planId) return false;
         var response = await request(planPath() + '/library/client', { clientId: client.clientId, confirmed: true }, 60000);
         if (!state.plan || state.plan.id !== planId) return false;
+        window.AIBrollProfile?.rememberLibrary(response.plan.targetProjectFile,response.plan.clientBinding);
         renderPlan(response.plan); return true;
     }
     async function changeLibraryClient(id) {
@@ -1712,6 +1746,15 @@
         setStatus(state.localOperation.title + " Дождитесь результата.", "loading", "broll-card-" + id);
         try {
             var source = await inputs(false);
+            // Build the site camera path for the visible area, including the
+            // highlight and its safety margins. Retain explicit editor settings.
+            if(!presentation && state.plan.composition.height>state.plan.composition.width){
+                var frame=state.plan.composition,upper=splitSlide(state.plan,item),area=item.web?.presentation?.placement;
+                if(upper || (area && area.width===frame.width && area.height===Math.floor(frame.height/2)))
+                    presentation=Object.assign({},item.web?.presentation,{placement:{
+                        x:0,y:0,width:frame.width,height:upper?Math.floor(frame.height/2):frame.height
+                    }});
+            }
             var response = await request(cardPath(id) + "/web/prepare", { url: url || undefined,
                 findOtherSources: findOtherSources === true,
                 confirmed: true, replaceConfirmed: !!(item.web && item.web.manifest), decisionOverride: decisionOverride || undefined,
@@ -1724,6 +1767,10 @@
             refreshActions();
             while (state.plan && state.plan.id === planId &&
                     (state.busy || state.batchRunning || state.plan.suggestions.some(function (s) { return s.id === id && s.web && s.web.status === "preparing"; }))) {
+                if(automatic?.progress){
+                    const stage=state.plan.suggestions.find(s=>s.id===id)?.web?.stage;
+                    if(stage)automatic.progress(stage);
+                }
                 await new Promise(function (resolve) { window.setTimeout(resolve, 1500); });
                 if (state.busy || state.batchRunning) { continue; }
                 var beforeRead = state.plan;
@@ -1757,7 +1804,11 @@
             } else {
                 setStatus("Web-сцена подготовлена. Проверьте источник, пояснение и контрольные кадры перед одобрением.", "success", "broll-card-" + id, "web_preparing");
             }
-        } catch (error) { setStatus(messageOf(error), "error", "broll-card-" + id); if (webPending()) { schedulePoll(5000); } }
+        } catch (error) {
+            setStatus(messageOf(error), "error", "broll-card-" + id);
+            if (webPending()) schedulePoll(5000);
+            if (automatic?.progress && !state.plan?.suggestions.find(row=>row.id===id)?.web?.sourceSearchExhausted) throw error;
+        }
         finally {
             delete state.webOperations[operationKey];
             if (ownsForeground) { state.localOperation = null; state.busy = false; }
@@ -2336,7 +2387,7 @@
             updateButtons();
         }
     }
-    async function createPlan(replaceCurrent) {
+    async function createPlan(replaceCurrent, automatic) {
         if (state.busy || state.searchingAll || state.batchRunning || state.restoreBusy || webPending() || videoPending() || fallbackPending() ||
                 (state.plan && PENDING[state.plan.status]) ||
                 !AIBrollHelper || !AIBrollHelper.isConnected()) { return; }
@@ -2355,7 +2406,7 @@
             } catch (error) { setStatus(messageOf(error), "error"); }
             finally { state.busy = false; updateButtons(); }
             if (!replaceConfirmed) { return; }
-        } else if (existing) {
+        } else if (existing && !automatic) {
             replaceConfirmed = window.confirm("У текущего плана есть выборы или изменения. Запросить новый анализ Codex? Это расходует лимит модели. Старый план останется сохранённым, существующие слои AE не удаляются.");
             if (!replaceConfirmed) { return; }
         }
@@ -2369,7 +2420,14 @@
             var source = await inputs(true);
             var model = el("codexModel") ? el("codexModel").value.trim() : "";
             var effort = el("codexEffort") ? el("codexEffort").value.trim() : "";
+            var editingProfile=await window.AIBrollProfile?.forPlan(source.aeContext.composition.projectFile);
+            if (state.cancelRequested) { setStatus("Создание плана отменено.","info"); return; }
+            if(automatic){
+                automatic.check();automatic.target(source.aeContext);
+                if(!editingProfile || editingProfile.client!==automatic.client)throw Error("Изменился профиль клиента.");
+            }
             var body = { aeContext: source.aeContext, alignment: source.alignment,
+                ...(editingProfile ? {editingProfile:editingProfile} : {}),
                 settings: settings(), model: model || null, effort: effort || null,
                 replaceConfirmed: replaceConfirmed, planningScope: state.planningScope, planMode: "unified" };
             if (replacedId) { body.replacePlanId = replacedId; }
@@ -2377,7 +2435,7 @@
             try {
                 response = await request("/broll/plans", body, 15000);
             } catch (error) {
-                if (error.code !== "PLAN_HAS_MANUAL_EDITS" ||
+                if (automatic || error.code !== "PLAN_HAS_MANUAL_EDITS" ||
                         replaceConfirmed || !window.confirm("Есть изменённый монтажный план. Заменить его новым анализом?")) {
                     throw error;
                 }
@@ -2386,7 +2444,7 @@
             }
             if (!response.plan || !response.plan.id) { throw new Error("Помощник не вернул номер монтажного плана."); }
             state.planningRequest = false;
-            state.newPlanId = response.plan.id;
+            state.newPlanId = automatic ? "" : response.plan.id;
             state.startedAt = Date.now();
             state.cardErrors = {};
             renderPlan(response.plan);
@@ -2401,9 +2459,10 @@
             } else if (PENDING[response.plan.status]) { schedulePoll(); }
             else if (response.plan.status === "ready") {
                 state.newPlanId = "";
-                void preparePlanMaterials();
+                if(!automatic) void preparePlanMaterials();
             }
         } catch (error) {
+            if(automatic)throw error;
             state.newPlanId = "";
             setStatus((state.plan ? "Новый план не создан; показан прежний. " : "") + messageOf(error), "error", undefined, undefined, error.code);
         } finally {
@@ -2627,8 +2686,16 @@
         } catch (error) { setStatus("Не удалось перейти к таймкоду: " + messageOf(error), "error"); }
     }
 
-    function applyCommand(command) {
-        if (command.type === "web_scene") return AIBrollCEP.applyWebScene(command);
+    function applyCommand(command,id) {
+        var item=state.plan.suggestions.find(row=>row.id===id);
+        if(splitSlide(state.plan,item))command=Object.assign({},command,{split:true});
+        if (command.type === "web_scene"){
+            // A skip upstream can promote a prepared half-height site to full.
+            var area=command.manifest?.placement,frame=state.plan.composition;
+            if(!command.split && area && !area.x && !area.y && area.width===frame.width && area.height===Math.floor(frame.height/2))
+                command=Object.assign({},command,{expand:true});
+            return AIBrollCEP.applyWebScene(command);
+        }
         if (command.type === "image") return AIBrollCEP.applyPlannedImage(command);
         return AIBrollCEP.applyPlannedVideo(command);
     }
@@ -2640,7 +2707,7 @@
     async function reportApplied(id, command, alreadyStarted, alignment) {
         var problem = null;
         if (!alreadyStarted) {
-            try { await applyCommand(command); }
+            try { await applyCommand(command,id); }
             catch (error) { problem = safeError(error); }
         }
         var observation = null;
@@ -2791,7 +2858,7 @@
         } catch (error) { setStatus(messageOf(error), "error", "brollPriorCheckButton"); }
         finally { state.busy = false; refreshActions(); }
     }
-    async function insertApproved() {
+    async function insertApproved(automatic) {
         if (state.stockMode !== "live" || state.plan && state.plan.mode !== "live") {
             setStatus("Этот план или подключение создано старым тестовым режимом. Вставка заблокирована; перезапустите актуальный Helper.", "error");
             return;
@@ -2828,7 +2895,9 @@
         state.busy = true; refreshActions();
         try {
             if (!window.AIBrollDialog) { throw new Error("Не загрузилось окно подтверждения. Перезапустите панель."); }
-            if (!await window.AIBrollDialog.confirm(confirmation)) { return; }
+            var needsConsent=approvedItems().some(function(r){return isStock(r) && needsDownload(r) || retryableWeb(r) || r.download?.status==="error";});
+            if ((!automatic || needsConsent) && !await window.AIBrollDialog.confirm(confirmation)) { return; }
+            if(automatic)automatic.check();
             if (!state.plan || state.plan.id !== confirmedPlanId ||
                     JSON.stringify(approvedItems().map(function (item) { return item.id; })) !== JSON.stringify(ids)) {
                 throw new Error("План или одобренные материалы изменились. Проверьте выбор и подтвердите вставку заново.");
@@ -2866,12 +2935,14 @@
         try {
             for (var i = 0; i < ids.length; i += 1) {
                 if (state.batchStopRequested) { break; }
+                if(automatic)automatic.check();
                 var id = ids[i];
                 var current = state.plan.suggestions.find(function (item) { return item.id === id; });
                 batchProgress(current && needsDownload(current) ? "downloading" : "applying", i + 1, ids.length);
                 setStatus("Загрузка и вставка " + (i + 1) + " из " + ids.length + ".", "loading");
                 try {
                     if (current && needsDownload(current)) { await downloadOne(id, alignment); }
+                    if(automatic)automatic.check();
                     await insertOne(id, alignment);
                     completed += 1;
                 } catch (error) {
@@ -3097,13 +3168,273 @@
             target.textContent = "Ожидание: " + Math.max(0, Math.floor((Date.now() - state.startedAt) / 1000)) + " с";
         } else { state.startedAt = 0; }
     }
+    // Auto mode owns only plans explicitly started in this view. Existing manual plans
+    // remain available in Full and must never be silently approved or superseded.
+    var autoMotion = null;
+    function assertIdle() {
+        if (state.busy || state.restoreBusy || state.searchingAll || state.batchRunning || state.photoQueue ||
+            webPending() || videoPending() || fallbackPending() || PENDING[state.plan?.status] || hasUnresolvedInsertion())
+            throw Error("Проверьте незавершённую операцию в полном режиме.");
+    }
+    async function previous(target) {
+        assertIdle();
+        var route="/broll/current?projectFile="+encodeURIComponent(target.projectFile)+"&compositionId="+target.compositionId;
+        var plan=(await AIBrollHelper.requestJson(route,{timeout:15000})).plan;
+        if (plan && !["error","cancelled"].includes(plan.status)) {
+            // Re-importing footage creates a new layer. A historical plan must
+            // never resume against it. Allow the verified speech pair and panel captions.
+            if(plan.status==="ready" && plan.sourceLayer?.id && plan.sourceLayer.id!==target.layerId &&
+               plan.suggestions.every(row=>!["unknown","applying"].includes(row.insertion?.status) &&
+                   !["unknown","applying"].includes(row.removal?.status) &&
+                   !["unknown","applying"].includes(row.motionUpdate?.status) &&
+                   !["unknown","applying"].includes(row.seamRepair?.status))){
+                const live=await AIBrollCEP.getBrollContext(target.compositionId,target.projectFile,target.layerId,true);
+                const layers=live.layers||[];
+                const linkedWav=live.layer.alignedAudioPath;
+                // A stopped build may already have applied speed. AE verifies
+                // the one linked WAV before reporting alignedAudioPath.
+                const others=layers.filter(l=>l.id!==target.layerId && !l.managedCaption);
+                const speechOnly=linkedWav ? others.length===1 && others[0].hasAudio && !others[0].hasVideo
+                    : others.length===0;
+                if(speechOnly && layers.some(l=>l.id===target.layerId) &&
+                   !layers.some(l=>l.id===plan.sourceLayer.id) && live.layer.id===target.layerId &&
+                   live.composition.compId===target.compositionId && live.composition.projectFile===target.projectFile)
+                    return "";
+            }
+            if(plan.id!==target.saved || plan.planningScope!=="full" || plan.sourceLayer?.id!==target.layerId ||
+               plan.editingProfile?.client!==target.client || plan.status!=="ready")
+                throw Error("В композиции уже есть другой план. Откройте «Полный» или начните в новой композиции.");
+            for(var row of plan.suggestions){
+                if(row.insertion?.status==="inserted" && (!row.insertion.command ||
+                   (await readCommand(row.insertion.command)).status!=="present"))
+                    throw Error("Ранее вставленный слой изменён или отсутствует. Проверьте план в полном режиме.");
+            }
+            renderPlan(plan);
+            assertIdle();
+            return plan.id;
+        }
+        if(target.saved)throw Error("Сохранённый план недоступен. Проверьте проект в полном режиме.");
+        return "";
+    }
+    async function waitAuto(check) {
+        var until=Date.now()+30*60000;
+        while(PENDING[state.plan?.status] || webPending() || videoPending() || fallbackPending()) {
+            check();
+            if(!AIBrollHelper.isConnected() || Date.now()>until)throw Error("Проверьте состояние задачи в полном режиме. Запрос не повторялся.");
+            await new Promise(function(resolve){setTimeout(resolve,500);});
+        }
+        check();
+    }
+    async function autoMaterial(id,check,progress) {
+        function read(){
+            check();
+            var row=state.plan.suggestions.find(function(r){return r.id===id;});
+            if(!row)throw Error("Карточка исчезла.");
+            return row;
+        }
+        async function change(action,body) {
+            var planId=state.plan.id;
+            check();
+            var reply=await request(cardPath(id)+"/"+action,body,30000);
+            if(reply.plan?.id!==planId || state.plan?.id!==planId)throw Error("Не подтверждён план.");
+            renderPlan(reply.plan);
+            if(webPending()){schedulePoll();await waitAuto(check);}
+            return read();
+        }
+        var item=read();
+        if(item.insertion?.command || item.insertion?.status==="removed" || item.decision==="approved")return;
+        if(isClientMedia(item)){
+            var filePath=state.plan.targetProjectFile;
+            var library=await AIBrollHelper.requestJson("/broll/project-library",{method:"POST",body:{projectFile:filePath,action:"read"},timeout:15000});
+            check();
+            if(!library.binding || !window.AIBrollProfile.matches(filePath,library.binding))
+                throw Error("Привяжите библиотеку Trends в профиле клиента.");
+            state.plan.clientBinding=library.binding;
+        }
+        if(unpreparedMaterials(false).some(function(row){return row.id===id;})){
+            if(isClientMedia(item))await prepareLibraryCard(id);
+            else if(isPhoto(item))await preparePhotoCard(id,false,true);
+            else if(item.materialType==="web")await prepareWebCard(id,"",null,{progress});
+            else if(isStock(item))await mutateCard(id,"search",{automatic:true},"Поиск завершён.",240000);
+            await waitAuto(check);
+            item=read();
+        }
+        if(state.cardErrors[id])throw Error(state.cardErrors[id]);
+        function usableVideo(row){
+            var required=(row.endFrame-row.startFrame)*state.plan.composition.frameDuration;
+            return row.search?.items?.find(v=>v.visualReview?.status==="accepted" &&
+                Number.isFinite(v.durationSeconds) && v.durationSeconds+0.0001*state.plan.composition.frameDuration>=required);
+        }
+        function weakSource(row){
+            return row.materialType==="web" && (row.web?.manifest?.requiresWarningConfirmation || row.web?.sourceSearchExhausted);
+        }
+        // Never replace a selection, retry an uncertain operation or spend credits during discovery.
+        if(item.decision==="pending" && !item.selectedVideoId && !item.insertion?.command &&
+           (!item.download || item.download.status==="none") && !item.generationChange && unifiedPlan(state.plan)){
+            if(weakSource(item) && item.web.manifest?.requiresWarningConfirmation && !item.web.error){
+                progress("Ищу другие источники без повторов");
+                await prepareWebCard(id,"",null,{progress},undefined,true);
+                await waitAuto(check);
+                item=read();
+            }
+            if(isStock(item)){
+                for(var round=0;round<2 && !usableVideo(item) && !item.search?.alternativeTried;round++){
+                    if(item.search?.error || !["found","empty"].includes(item.search?.status))break;
+                    progress(!item.search.autoReviewed && item.search.items?.length ? "Проверяю оставшиеся превью" : "Ищу другие видео");
+                    await mutateCard(id,"search",{automatic:true,alternative:true},"Повторный поиск завершён.");
+                    await waitAuto(check);
+                    item=read();
+                    if(state.cardErrors[id])throw Error(state.cardErrors[id]);
+                }
+            }
+            var noVideo=isStock(item) && item.search?.alternativeTried && !item.search.error &&
+                ["found","empty"].includes(item.search.status) && !usableVideo(item);
+            if((noVideo || (weakSource(item) && (!item.web.error || item.web.sourceSearchExhausted))) &&
+               state.plan.editingProfile?.sources?.motion!=="off" && item.decision==="pending" &&
+               !item.selectedVideoId && !item.insertion?.command && !item.materialVariants?.motion){
+                progress("Подходящего материала нет. Готовлю Motion по смыслу реплики");
+                item=await change("material",{materialType:"motion",confirmed:true});
+                if(!isMotion(item))throw Error("Helper не подтвердил замену на Motion.");
+                return;
+            }
+        }
+        if(isClientMedia(item)){
+            var cm=item.clientMedia, file=cm?.variants?.[0];
+            if(cm?.clientId!==library.binding.clientId || !file)throw Error(cm?.error?.message||"Нет материала клиента.");
+            if(!cm.selectedId)item=await change("library/select",{fileId:file.id,selected:true});
+        }else if(isPhoto(item)){
+            var p=item.photo,variant=(p?.variants || [p?.asset]).find(function(v){
+                return v && !(p.rejectedVariantIds||[]).includes(v.variantId||v.sha256);
+            });
+            if(!variant)throw Error(p?.error?.message||"Нет доступного изображения.");
+            if(!p.selected)item=await change("photo/select",{selected:true,variantId:variant.variantId||variant.sha256});
+            if(item.photo?.asset?.kind==="pinterest-preview")
+                item=await change("photo/download",{confirmed:true,variantId:item.photo.asset.variantId});
+            if(!photoReady(item))throw Error(item.photo?.error?.message||"Изображение не готово.");
+        }else if(isStock(item)){
+            if(!item.selectedVideoId){
+                var video=usableVideo(item);
+                if(!video)throw Error(item.search?.error?.message||"Выберите видео вручную. Ни одно превью не получило одобрения.");
+                item=await change("select",{videoId:Number(video.id)});
+            }
+            if(needsVisualAcknowledgement(item))throw Error("Нужен просмотр видео.");
+        }else if(!webReady(item) || item.web.manifest.requiresWarningConfirmation){
+            throw Error(item.web?.error?.message || (item.web?.manifest?.requiresWarningConfirmation ?
+                "Источник подтверждает речь частично. Просмотрите веб-сцену в «Полном» режиме." : "Проверьте веб-сцену."));
+        }
+        if(item.decision!=="approved")await change("approve",{approved:true});
+    }
+    async function assemble(job) {
+        var id=job.previous;
+        function check(){
+            job.check();
+            if(id && state.plan?.id!==id)throw Error("Сменился план монтажа.");
+            if(hasUnresolvedInsertion())throw Error("Уточните результат вставки в полном режиме.");
+        }
+        check();assertIdle();
+        if(!id){
+            state.planningScope="full";
+            await createPlan(false,job);
+            id=state.plan?.id;
+            if(!id || state.plan.planningScope!=="full" || state.plan.editingProfile?.client!==job.client)throw Error("Проверьте активный план и выбранного клиента.");
+            await waitAuto(check);
+            if(state.plan.status!=="ready")throw Error(state.plan.error?.message||el("brollStatus").textContent);
+            job.save(id);
+        }
+        var issues=new Map(),rows=state.plan.suggestions.filter(function(row){return row.materialType!=="none" && row.decision!=="skipped";});
+        for(var i=0;i<rows.length;i++){
+            var row=rows[i];
+            check();
+            if(isMotion(row))continue;
+            const label="Материалы · "+(i+1)+" из "+rows.length,percent=60+20*i/rows.length;
+            job.status(label,percent);
+            try{await autoMaterial(row.id,check,stage=>job.status(label+" · "+stage,percent));}
+            catch(e){
+                check();
+                if(["TIMEOUT","NETWORK_ERROR","INVALID_TOKEN","STALE_PLAN","STALE_ALIGNMENT"].includes(e.code) || webPending())throw e;
+                issues.set(row.id,messageOf(e));
+            }
+        }
+        check();
+        if(approvedItems().length){
+            job.status("Скачиваю и проверяю вставки в AE",82);
+            await insertApproved(job);
+            check();
+        }
+        // A failed search may have changed the card type. Read the new controllers.
+        var motions=state.plan.suggestions.filter(r=>isMotion(r) && r.decision!=="skipped");
+        for(var m=0;m<motions.length;m++){
+            check();
+            const label="Motion · "+(m+1)+" из "+motions.length+(splitSlide(state.plan,motions[m])?" · 50/50":" · Весь экран"),percent=85+14*m/motions.length;
+            job.status(label,percent);
+            autoMotion=motionCards[motions[m].id]?.controller;
+            if(!autoMotion)throw Error("Откройте карточку Motion в полном режиме.");
+            try{
+                var warning=await autoMotion.auto({check:check,progress:stage=>job.status(label+" · "+stage,percent)});
+                if(warning)issues.set(motions[m].id,warning);
+            }catch(error){
+                check();
+                var number=state.plan.suggestions.findIndex(r=>r.id===motions[m].id)+1;
+                var resume=["CODEX_OUTCOME_UNKNOWN","TIMEOUT","NETWORK_ERROR","CODEX_CLOSED"].includes(error.code);
+                throw Error("Motion №"+number+". "+messageOf(error)+(resume ?
+                    " После восстановления связи нажмите «Собрать ролик». Панель проверит слои в AE и пропустит готовые сцены." : ""));
+            }finally{autoMotion=null;}
+        }
+        var remaining=state.plan.suggestions.filter(function(r){return r.decision!=="skipped" && r.materialType!=="none" &&
+            !isMotion(r) && r.insertion?.status!=="inserted";});
+        var notes=new Map();
+        remaining.forEach(function(r){
+            if(!issues.has(r.id))issues.set(r.id,r.insertion?.status==="removed" ?
+                "Слой удалён вручную." : "Проверьте состояние вставки.");
+        });
+        // Match the numbers shown in the full plan, including skipped cards.
+        state.plan.suggestions.forEach(function(r,index){
+            var reason=issues.get(r.id);
+            if(!reason)return;
+            if(!notes.has(reason))notes.set(reason,[]);
+            notes.get(reason).push(index+1);
+        });
+        var details=[];
+        notes.forEach(function(numbers,reason){details.push("№"+numbers.join(", ")+" — "+reason);});
+        return {inserted:rows.length-remaining.length,total:rows.length,notes:details.join(" ")};
+    }
+    window.AIBrollAutoPlan={
+        previous:previous,assemble:assemble,assertIdle:assertIdle,
+        stop:function(){if(autoMotion)void autoMotion.stop();else if(state.batchRunning || webPending() || videoPending() || PENDING[state.plan?.status])void cancel();},
+        context:function(target){
+            assertIdle();
+            if(!state.plan || compositionKey(targetOf(state.plan))!==compositionKey(target) ||
+                state.plan.editingProfile?.client && state.plan.editingProfile.client!==target.client)return [];
+            return state.plan.suggestions.map(function(r,i){
+                return isMotion(r) && {card:i+1,idea:motionCards[r.id]?.controller.description()||"",id:r.id,plan:state.plan.id};
+            }).filter(Boolean);
+        },
+        revise:async function(row,idea,check,settings){
+            assertIdle();check();
+            if(state.plan?.id!==row.plan || !motionCards[row.id])throw Error("Сменился план.");
+            autoMotion=motionCards[row.id].controller;
+            try{
+                var warning=await autoMotion.auto({check:check,replace:row.idea,idea:idea,settings:settings});
+                if(warning)throw Error(warning);
+            }finally{autoMotion=null;}
+        }
+    };
     function start() {
         loadSettings();
+        window.addEventListener("aibroll:library",async function(event){
+            if(!state.plan || event.detail.projectFile!==state.plan.targetProjectFile)return;
+            var id=state.plan.id;
+            try{
+                var result=await AIBrollHelper.requestJson(planPath(),{timeout:15000});
+                if(state.plan?.id===id && result.plan)renderPlan(result.plan);
+            }catch(err){setStatus(messageOf(err),"error");}
+        });
         ["brollFrequency", "brollDuration", "brollStyle"].forEach(function (id) {
             el(id).addEventListener("change", saveSettings);
         });
         el("brollCreateButton").addEventListener("click", function () { void createPlan(); });
         el("brollReplaceButton").addEventListener("click", function () { void createPlan(true); });
+        el("brollFullButton")?.addEventListener("click",function(){ void switchScope("full"); });
         el("brollFirstHalfButton").addEventListener("click", function () { void switchScope("first_half"); });
         el("brollSecondHalfButton").addEventListener("click", function () { void switchScope("second_half"); });
         el("brollCancelButton").addEventListener("click", function () { void cancel(); });

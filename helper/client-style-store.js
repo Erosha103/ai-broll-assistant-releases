@@ -68,10 +68,67 @@ function sourceSummary(item) {
     sourceFrames:item.sourceFrames,processed:item.processed,visual:item.visual};
 }
 const isSecond = value => Number.isFinite(value) && value>=0 && value<=86400;
+function median(values){
+  const rows=[...values].sort((a,b)=>a-b),m=Math.floor(rows.length/2);
+  return (rows[m]+rows[rows.length-1-m])/2;
+}
+// Only complete timed gestures confirmed inside motion scenes. One vote per source video.
+function timingSamples(analysis){
+  const found=[];
+  for(const report of analysis.reports){
+    for(const e of report.styleFindings||[]){
+      if(e.rule.section!=="timing" || !["recurring","preferred"].includes(e.classification) ||
+        !["high","medium"].includes(e.rule.confidence) || !/^(card|title|number|icon|chart)-(entrance|exit)$/.test(e.rule.slot) ||
+        !report.styleScenes?.some(s=>s.kind==="motion"&&s.first<=e.first&&s.last>=e.last))continue;
+      const ms=Math.round(1000*(e.end-e.start));
+      if(ms>=50&&ms<=5000 && Number.isFinite(e.start) && e.end<=analysis.stop-analysis.start+.001)
+        found.push({slot:e.rule.slot,ms,start:Number((analysis.start+e.start).toFixed(5)),confidence:e.rule.confidence==="high"?.9:.65});
+    }
+  }
+  return found.slice(0,32);
+}
+function timingRules(sources,added){
+  const roles=new Set([...added].flatMap(id=>(sources.get(id)?.timings||[]).map(s=>s.slot)));
+  const out=[];
+  for(const role of roles){
+    const byVideo=new Map(),proof=[],videos=new Set();
+    for(const source of sources.values()){
+      videos.add(source.videoId);
+      for(const t of source.timings||[]){
+        if(t.slot!==role)continue;
+        if(!byVideo.has(source.videoId))byVideo.set(source.videoId,new Map());
+        byVideo.get(source.videoId).set(t.start,t);
+        proof.push({reportId:source.reportId,start:t.start,end:Math.min(source.end,t.start+t.ms/1000)});
+      }
+    }
+    const n=byVideo.size;
+    if(n<2)continue;
+    const rows=[...byVideo.values()].map(g=>[...g.values()]);
+    const values=rows.map(g=>median(g.map(t=>t.ms)));
+    const ms=Math.round(median(values)),spread=Math.max(...values)-Math.min(...values);
+    const tol=Math.max(40,Math.round(ms*.15));
+    const confidence=rows.reduce((s,g)=>s+median(g.map(t=>t.confidence)),0)/videos.size/(1+spread/tol);
+    const [entity,phase]=role.split("-");
+    const name={title:"заголовка",card:"карточки",icon:"иконки",number:"числа",chart:"графика"}[entity];
+    const label=(phase==="entrance"?"Появление ":"Уход ")+name;
+    const uncertain=confidence<.3;
+    const description=uncertain?"Примеры расходятся или данных мало. Не задавать единый темп.":
+      "Ориентир "+ms+" мс ± "+Math.max(tol,Math.ceil(spread/2))+" мс.";
+    out.push(rule({section:"timing",slot:"measured-"+role,level:uncertain?"variation":"preferred",
+      text:label+". "+description+" Роликов "+n+", диапазон "+Math.min(...values)+"–"+Math.max(...values)+" мс.",
+      confidence:uncertain?"low":confidence>=.65?"high":"medium",topics:[name,entity]},
+      {manual:false,evidence:proof.slice(-20)}));
+  }
+  return out;
+}
 function checkSource(item) {
-  if (!keys(item,["reportId","videoId","start","end","sourceFrames","processed","visual"]) ||
+  if (!keys(item,["reportId","videoId","start","end","sourceFrames","processed","visual","timings"]) ||
       !isDigest(item.reportId) || !isDigest(item.videoId) || !isSecond(item.start) || !isSecond(item.end) || item.end<=item.start ||
       ![item.sourceFrames,item.processed,item.visual].every(n=>Number.isSafeInteger(n)&&n>0) ||
+      (item.timings!==undefined && (!Array.isArray(item.timings)||item.timings.length>32||item.timings.some(t=>
+        !keys(t,["slot","start","ms","confidence"])||!text(t.slot,32)||!/^(card|title|number|icon|chart)-(entrance|exit)$/.test(t.slot)||
+        !Number.isInteger(t.ms)||t.ms<50||t.ms>5000||![.65,.9].includes(t.confidence)||!isSecond(t.start)||
+        t.start<item.start-.001||t.start+t.ms/1000>item.end+.001))) ||
       item.visual>item.processed || item.processed>item.sourceFrames)
     invalid("Повреждены сведения об источнике стиля.");
 }
@@ -315,6 +372,8 @@ function createStyleStore({root=styleRoot,bundledFile=path.join(__dirname,"motio
         if (sources.has(a.id)) continue;
         const summary=sourceSummary({reportId:a.id,videoId:a.videoId,start:a.start,end:a.stop,
           sourceFrames:a.endFrame-a.startFrame+1,processed:a.frameCount,visual:a.visualCount});
+        const timings=timingSamples(a);
+        if(timings.length)summary.timings=timings;
         checkSource(summary);
         sources.set(a.id,summary);
         good.add(a.id);
@@ -329,6 +388,10 @@ function createStyleStore({root=styleRoot,bundledFile=path.join(__dirname,"motio
         if (!item.evidence.some(proof=>good.has(proof.reportId))) continue;
         const k=equivalence(item);
         pending.set(k,pending.has(k)?addProof(pending.get(k),item,sources):item);
+      }
+      for(const proposal of timingRules(sources,good)){
+        for(const [key,item] of pending)if(item.slot===proposal.slot&&item.section==="timing")pending.delete(key);
+        pending.set(equivalence(proposal),proposal);
       }
       profile.pending=groupChanges(draft.rules,[...pending.values()]);
       return {addedSources:good.size};

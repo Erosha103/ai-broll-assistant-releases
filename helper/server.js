@@ -14,7 +14,7 @@ const { createPinterestPhotoService } = require("./pinterest-photo-service");
 const { PinterestError } = require("./pinterest-browser");
 const { createSpeechWorkspaceStore, SpeechWorkspaceError } = require("./speech-workspace-store");
 const { ContractError } = require("./codex-contract");
-const { diagnoseCodex, CodexAppServer } = require("./codex-app-server");
+const { EDITING_MODEL, diagnoseCodex, CodexAppServer } = require("./codex-app-server");
 const { codexReadinessFailure } = require("./codex-readiness");
 const { createBrollPlanService, BrollPlanError } = require("./broll-plan-service");
 const { createMotionService } = require("./motion-service");
@@ -72,6 +72,10 @@ function publicCodexDiagnostic(result) {
   for (const key of ["version", "path", "launcherPath", "launcherKind"]) {
     value[key] = typeof result[key] === "string" ? result[key].slice(0, 4096) : null;
   }
+  if (result.editingModel === EDITING_MODEL) {
+    value.editingModel = EDITING_MODEL;
+    value.editingModelAvailable = result.editingModelAvailable === true;
+  }
   value.failure = codexReadinessFailure(result);
   // Raw stderr, account fields, environment, RPC payloads and exec errors are
   // deliberately excluded; the panel receives controlled readiness messages.
@@ -105,6 +109,7 @@ const brollService = createBrollPlanService({
   webService: createWebBrollService(),
   photoService,
   libraryService,
+  styleGuidance:createStyleGuidance(styleService),
   videoReview: createVideoVisualReview(),
   diagnose: runCodexDiagnostic,
   runtimeFactory: async () => {
@@ -328,7 +333,7 @@ async function handleRequest(request, response, operations = {}) {
   // CEP uses a local/file origin. A public web page must not invoke the
   // command workflow even when it can reach loopback. The session token is
   // still required for every plan endpoint below.
-  if ((url.pathname.startsWith("/broll/") || url.pathname.startsWith("/speech/") || url.pathname.startsWith("/motion/") ||
+  if ((url.pathname.startsWith("/auto/") || url.pathname.startsWith("/broll/") || url.pathname.startsWith("/speech/") || url.pathname.startsWith("/motion/") ||
        url.pathname.startsWith("/settings/") || url.pathname.startsWith("/codex/") || url.pathname.startsWith("/pinterest/") || url.pathname.startsWith('/library/')) && request.headers.origin &&
       !["null", "file://", `http://${HOST}:${PORT}`].includes(request.headers.origin)) {
     writeJson(response, 403, { ok: false, error: {
@@ -355,6 +360,9 @@ async function handleRequest(request, response, operations = {}) {
       brollBridge: "plan-search-apply-seam-v2",
       stockDownloadJobs: "background-v1",
       materialPlanning: "unified-materials-1.5",
+      autoStudio: "v2",
+      editingProfile: "client-v1",
+      editingModel: EDITING_MODEL,
       photoVariants: "four-options-v1",
       photoSearch: "pinterest-browser-v2-portrait",
       pinterestNavigation: "recovery-v3",
@@ -404,6 +412,20 @@ async function handleRequest(request, response, operations = {}) {
     if (scope.operation) recordDiagnostic(scope.operation, "started");
   }
   try {
+    if(request.method==="POST" && url.pathname==="/auto/learn"){
+      const body=await readJsonBody(request,512*1024);
+      const result=await require("./auto-studio").learn(body,operations.brollService||brollService);
+      writeJson(response,200,{ok:true,...result});return;
+    }
+    if(request.method==="GET" && url.pathname==="/auto/models"){
+      writeJson(response,200,{ok:true,models:await require("./edit-models").catalog()});return;
+    }
+    if(request.method==="POST" && ["/auto/command","/auto/voice"].includes(url.pathname)){
+      const action=url.pathname.slice(6);
+      const body=await readJsonBody(request,action==="voice"?1300000:128000);
+      const result=await require("./auto-studio").handle(action,body);
+      writeJson(response,200,{ok:true,...result});return;
+    }
     const stylePath = /^\/motion\/styles\/(list|get|create|update|publish|restore|duplicate|archive|remove|clearDraft|receive|report|resolve|import|export)$/.exec(url.pathname);
     if (stylePath && request.method==="POST") {
       const action=stylePath[1], styles=operations.styleService || styleService;
@@ -413,7 +435,8 @@ async function handleRequest(request, response, operations = {}) {
       if (action==="receive") {
         if (!Array.isArray(body.reports) || !body.reports.length || body.reports.length>150 || new Set(body.reports).size!==body.reports.length)
           invalidStyle("Выберите готовые разборы роликов для этого стиля.");
-        result=styles.receive(body,body.reports.map(id=>references.get({id}).analysis));
+        const analyses=body.reports.map(id=>references.get({id}).analysis);
+        result={...styles.receive(body,analyses),montage:require("./client-style-analysis").montageSummary(analyses)};
       } else if (action==="report") {
         const {profile}=styles.get({id:body.id});
         if (!profile.research.some(r=>r.reportId===body.reportId)) invalidStyle("Такого разбора нет у этого стиля.");
@@ -424,7 +447,7 @@ async function handleRequest(request, response, operations = {}) {
       writeJson(response,200,{ok:true,...result});
       return;
     }
-    const learning = /^\/motion\/learning\/(open|frame|proxy|analyze|analyzeStyle|progress|cancel|get|list|decision|export|import|reconstruct|compare|discard)$/.exec(url.pathname);
+    const learning = /^\/motion\/learning\/(open|frame|proxy|analyze|analyzeStyle|checkpoint|progress|cancel|get|list|decision|export|import|reconstruct|compare|discard)$/.exec(url.pathname);
     if (learning && request.method === "POST") {
       const action=learning[1];
       const body=await readJsonBody(request,action==="import"?2*1024*1024+256:256*1024);
@@ -436,7 +459,7 @@ async function handleRequest(request, response, operations = {}) {
       ["/motion/review", "review"], ["/motion/self-check", "selfCheck"], ["/motion/check/close", "closeCheck"],
       ["/motion/frames/discard", "discard"]]).get(url.pathname);
     if (motionAction && request.method === "POST") {
-      const body = await readJsonBody(request, motionAction === "plan" ? 512 * 1024 : motionAction === "selfCheck" ? 96 * 1024 : 32768);
+      const body = await readJsonBody(request, motionAction === "plan" ? 512 * 1024 : ["selfCheck","idea"].includes(motionAction) ? 96 * 1024 : 32768);
       const result = await (operations.motionService || motionService)[motionAction](body);
       writeJson(response, 200, { ok: true, ...result });
       return;
@@ -481,6 +504,11 @@ async function handleRequest(request, response, operations = {}) {
         ...(url.searchParams.has("layerId") ? { layerId: Number(url.searchParams.get("layerId")) } : {})
       };
       writeJson(response, 200, { ok: true, plan: await brollService.current(selection) });
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/broll/project-library") {
+      const body=await readJsonBody(request,8192);
+      writeJson(response,200,{ok:true,...await brollService.projectLibrary(body)});
       return;
     }
     if (request.method === "POST" && url.pathname === "/broll/plans") {

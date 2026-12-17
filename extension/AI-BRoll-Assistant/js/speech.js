@@ -57,7 +57,7 @@
     function markWorkspaceDirty() {
         state.editVersion += 1;
         var work = state.workspace;
-        if (work) { work.dirtyVersion = state.editVersion; work.deleted = false; }
+        if (work) { work.dirtyVersion = state.editVersion; work.deleted = false; work.staleAudio = null; }
         updateDeleteButton();
         if (!persistenceAvailable()) { return; }
         if (work && work.conflict) { return; }
@@ -163,9 +163,10 @@
         var resumeJob = false;
         try {
             var target;
-            try { target = await activeWorkspaceTarget(); }
+            try { target = await activeWorkspaceTarget(); window.AIBrollProfile?.activate(target?.projectFile||""); }
             catch (error) {
                 if (["NO_COMPOSITION", "NO_ACTIVE_COMPOSITION", "NO_PROJECT"].indexOf(error.code) >= 0) {
+                    window.AIBrollProfile?.activate("");
                     if (state.workspace) { state.workspace.active = false; }
                     workspaceMessage("Откройте сохранённую композицию, чтобы восстановить её речь.");
                     return;
@@ -235,7 +236,14 @@
             work.revision = saved && saved.revision || 0;
             work.loaded = true;
             work.deleted = !!(saved && saved.deleted);
-            work.error = validationError ? validationError.message : "";
+            // Failure to validate old timestamps is independent of the current source.
+            // Keep persistence, connection and revision failures blocking.
+            var stale = validationError && ["TARGET_LAYER_CHANGED","SPEED_PAIR_CHANGED","STALE_ALIGNMENT",
+                "SOURCE_MISSING","NO_SOURCE_AUDIO","LAYER_AUDIO_DISABLED","LAYER_AUDIO_INACTIVE",
+                "UNSUPPORTED_LAYER","UNSUPPORTED_SOURCE","UNSUPPORTED_TIME_REMAP","LAYER_OUTSIDE_COMPOSITION"
+            ].indexOf(validationError.code) >= 0;
+            work.staleAudio = stale ? saved.result.audio : null;
+            work.error = validationError && !stale ? validationError.message : "";
             work.failures = 0;
             // Typing/importing during the asynchronous read owns the editor.
             if (version !== state.editVersion || work.dirtyVersion) {
@@ -256,7 +264,8 @@
                 setStatus("Синхронизация восстановлена. Фраз: " + state.phrases.length + ". Повторная обработка аудио не нужна.", "success");
                 workspaceMessage("Сохранённая синхронизация проверена для этой композиции и исходного слоя.");
             } else if (validationError) {
-                workspaceMessage("Сохранённая речь найдена, но её нельзя использовать: " + validationError.message + " Загрузите подходящий JSON или синхронизируйте новый исходник.", true);
+                workspaceMessage(work.staleAudio ? "Исходный слой изменился. Текст сохранён. Для нового слоя нужны новые таймкоды."
+                    : "Не удалось восстановить речь. " + validationError.message, !work.staleAudio);
                 setStatus("Исходный слой или его таймкоды изменились. Сохранённый текст оставлен для новой синхронизации.", "info");
             } else {
                 workspaceMessage(work.deleted ? "Сохранённая синхронизация удалена. Можно загрузить JSON или синхронизировать новую речь."
@@ -297,7 +306,7 @@
             });
             if (!response.workspace || !response.workspace.deleted) { throw new Error("Helper не подтвердил удаление сохранённой синхронизации."); }
             work.revision = response.workspace.revision;
-            work.deleted = true; work.dirtyVersion = 0; work.queuedVersion = 0; work.error = ""; work.saveSuspended = false;
+            work.deleted = true; work.staleAudio = null; work.dirtyVersion = 0; work.queuedVersion = 0; work.error = ""; work.saveSuspended = false;
             clearResult(); state.transcriptChanged = false;
             el("speechTranscript").value = ""; el("speechCharCount").textContent = "0 символов";
             setStatus("Синхронизация удалена. Загрузите другой JSON или вставьте текст новой озвучки.", "success");
@@ -426,7 +435,7 @@
         el("speechSourceName").title = String(layer.sourcePath || "");
         el("speechSelectionNote").className = "hint speech-selection-note";
         el("speechSelectionNote").textContent = "Композиция: " + String(selection.composition.compName || "Активная композиция")
-            + ". Будет обработан используемый участок выделенного слоя.";
+            + ". Будет обработан используемый участок выбранного слоя.";
         showResultSource();
         if ((recovered || !hadSelection) && !state.busy && !state.result && !state.jobId) {
             setStatus("Слой с речью выбран. Распознайте речь локально или синхронизируйте по готовому тексту.", "info");
@@ -434,7 +443,7 @@
     }
 
     function showSelectionError(error) {
-        var message = error && error.message ? error.message : "Выделите один слой с исходным видео и речью.";
+        var message = error && error.message ? error.message : "Добавьте исходное видео с речью.";
         // Reading the timeline selection is passive. AE normally selects a newly
         // inserted (often silent) B-roll layer, including after reopening a
         // project. That does not invalidate the alignment saved with its plan.
@@ -719,6 +728,7 @@
                 }
                 state.transcriptChanged = false;
                 state.resultSelection = state.jobSelection;
+                if (state.workspace) state.workspace.staleAudio = null;
                 state.jobSelection = null;
                 if (state.workspace && response.workspaceRevision) {
                     state.workspace.revision = response.workspaceRevision;
@@ -816,10 +826,10 @@
         }
         setBusy(true);
         showProgress(null, "Подготовка");
-        setStatus("Подготовка: проверяем выделенный слой в After Effects…", "loading");
+        setStatus("Проверяем слой с речью в After Effects…", "loading");
         try {
             var selection;
-            try { selection = await AIBrollCEP.getSelectedSpeechLayer(); }
+            try { selection = await AIBrollCEP.getSelectedSpeechLayer(true); }
             catch (selectionError) {
                 showSelectionError(selectionError);
                 throw selectionError;
@@ -851,7 +861,7 @@
                 }
             }
             showProgress(null, "Получение аудио");
-            setStatus("Получение аудио: обрабатываем выделенный видеофайл локально…", "loading");
+            setStatus("Получение аудио: обрабатываем выбранный видеофайл локально…", "loading");
             var response = await AIBrollHelper.requestJson("/speech/start", {
                 method: "POST",
                 body: Object.assign({ text: text, composition: selection.composition, layer: selection.layer },
@@ -1021,6 +1031,45 @@
     // Only the local helper receives this copy. The Codex context builder then
     // removes source paths, full transcript and word-level data before a turn.
     window.AIBrollSpeech = {
+        // Only discard in-memory timing on an explicit build. Stored text and
+        // the previous revision survive until a successful synchronization.
+        prepareAutoSource: async function (source, text) {
+            var work = state.workspace, origin = state.resultSelection;
+            var comp = source.composition, key = workspaceKey({projectFile:comp.projectFile,compositionId:comp.compId});
+            if (state.busy || state.actionPending || state.workspaceBusy || state.jobId || state.timelineChanging)
+                throw Error("Дождитесь окончания работы с речью.");
+            if (!work || !work.loaded || !work.active || work.key !== key || work.conflict || work.saveSuspended || work.error)
+                throw Error(work && work.error || "Проверьте сохранение речи в полном режиме.");
+            if (origin && selectionKey(origin) !== selectionKey(source)) {
+                if (work.dirtyVersion || work.unsavedResult) throw Error("Сначала сохраните правки речи в полном режиме.");
+                if (origin.layer.id !== source.layer.id) {
+                    var live = await AIBrollCEP.getBrollContext(comp.compId,comp.projectFile,source.layer.id,true);
+                    if (!live.layers || live.layers.some(function(row){return row.id===origin.layer.id;}))
+                        throw Error("В композиции остался слой с синхронизацией. Выберите его или синхронизируйте новый в полном режиме.");
+                }
+                if (state.workspace!==work || state.resultSelection!==origin || work.dirtyVersion || state.busy || state.jobId)
+                    throw Error("Состояние речи изменилось. Повторите сборку.");
+                work.staleAudio = state.result.audio;
+                forgetStaleTiming(origin,state.editVersion);
+            }
+            if (work.staleAudio && !text && el("speechTranscript").value.trim() &&
+                    !sameProjectFile(work.staleAudio.sourcePath,source.layer.sourcePath))
+                throw Error("В этой композиции был другой файл. Вставьте текст новой речи или распознайте её в полном режиме.");
+        },
+        autoSync: async function (language, text, target) {
+            await refreshWorkspace(true);
+            if (state.busy || state.actionPending || state.workspaceBusy || state.jobId || state.timelineChanging)
+                throw Error("Дождитесь окончания работы с речью.");
+            target(await AIBrollCEP.getSpeechSpeedContext());
+            var field = el("speechTranscript");
+            if (text && text !== field.value.trim()) {
+                field.value = text;
+                field.dispatchEvent(new Event("input"));
+            }
+            el("speechRecognitionLanguage").value = language;
+            await synchronize(!field.value.trim());
+            if (!state.result) throw Error(el("speechStatus").textContent || "Не удалось синхронизировать речь.");
+        },
         beginTimelineChange: function () {
             if (state.busy || state.actionPending || state.workspaceBusy || state.timelineChanging || state.jobId) { return false; }
             state.timelineChanging = true;

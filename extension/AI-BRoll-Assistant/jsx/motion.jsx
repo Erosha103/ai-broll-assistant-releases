@@ -1,5 +1,5 @@
 /* Loaded by host.jsx in AE. All public arguments are data; never evaluate model code. */
-(function (api, respond, fail, activeComp, stringify, nativeVector, nativeColor) {
+(function (api, respond, fail, activeComp, stringify, nativeVector, nativeColor, placeFilmGraphic, filmPresenter) {
     var prefix = "AI-BRoll/Motion/1/";
     var transforms = {position:"ADBE Position",scale:"ADBE Scale",rotation:"ADBE Rotate Z",opacity:"ADBE Opacity",anchor:"ADBE Anchor Point"};
     var pendingReviews = {};
@@ -99,6 +99,12 @@
         shape.vertices=points;shape.inTangents=zero;shape.outTangents=zero;shape.closed=closed;
         return shape;
     }
+    function temporalEase(key,axis,field) {
+        if(!key.curve)return new KeyframeEase(0,50);
+        var speed=list(key.curve.speed,1,2);
+        return new KeyframeEase(number(axis<speed.length?speed[axis]:0,field==="position"?0:-1000000,1000000),
+            number(key.curve.influence,0.1,100));
+    }
     function updateTransform(layer,key,node,duration) {
         var prop=layer.property("ADBE Transform Group").property(transforms[key]);
         function value(v) {
@@ -126,7 +132,17 @@
             prop.setInterpolationTypeAtKey(index,kind,kind);
             if(mode==="smooth"){
                 var ease=[],count=prop.keyInTemporalEase(index).length;
-                for(var d=0;d<count;d++) ease.push(new KeyframeEase(0,50));
+                if(keys[i].curve){
+                    prop.setTemporalAutoBezierAtKey(index,false);
+                    prop.setTemporalContinuousAtKey(index,false);
+                    if(key==="position" && prop.isSpatial){
+                        prop.setSpatialAutoBezierAtKey(index,false);
+                        prop.setSpatialContinuousAtKey(index,false);
+                        var zero=prop.keyValue(index).length===3?[0,0,0]:[0,0];
+                        prop.setSpatialTangentsAtKey(index,zero,zero);
+                    }
+                }
+                for(var d=0;d<count;d++) ease.push(temporalEase(keys[i],d,key));
                 prop.setTemporalEaseAtKey(index,ease,ease);
             }
         }
@@ -168,6 +184,10 @@
             if(fresh || node.fill){doc.applyFill=true;doc.fillColor=vector(node.fill || [1,1,1],3,0,1);}
             if(fresh){doc.applyStroke=false;doc.justification=ParagraphJustification.CENTER_JUSTIFY;}
             prop.setValue(doc);
+            // With a counter AE can return the evaluated number even for
+            // pre-expression text reads. Check the editable text before enabling it.
+            if(fresh && node.counter && own(node,"text"))
+                matchReadback(prop.valueAtTime(0,true).text.replace(/\r\n?/g,"\n"),node.text.replace(/\r\n?/g,"\n"),0,node.id,"исходный текст");
         }
         if(own(node,"counter")){
             var spec=node.counter;
@@ -198,6 +218,12 @@
         var effect=group.addProperty(match);effect.name="MG · "+spec.type;
         // Native Gaussian Blur: blurriness. Drop Shadow: softness.
         effect.property(spec.type==="blur"?1:5).setValue(number(spec.amount,0,1000));
+        if(spec.type==="shadow" && own(spec,"color")){
+            effect.property(1).setValue(nativeColor(effect.property(1),vector(spec.color,3,0,1)));
+            effect.property(2).setValue(number(spec.opacity,0,100)*2.55);
+            effect.property(3).setValue(number(spec.direction,-360,360));
+            effect.property(4).setValue(number(spec.distance,0,500));
+        }
         return effect;
     }
     function decoration(layer,node) {
@@ -328,6 +354,12 @@
                 if(p.matchName==="ADBE Gaussian Blur 2" || p.matchName==="ADBE Drop Shadow"){
                     descriptor.type=p.matchName==="ADBE Gaussian Blur 2"?"blur":"shadow";
                     descriptor.amount=p.property(descriptor.type==="blur"?1:5).valueAtTime(time,false);
+                    if(descriptor.type==="shadow" && p.numProperties>=5){
+                        descriptor.color=p.property(1).valueAtTime(time,false).slice(0,3);
+                        descriptor.opacity=p.property(2).valueAtTime(time,false)/2.55;
+                        descriptor.direction=p.property(3).valueAtTime(time,false);
+                        descriptor.distance=p.property(4).valueAtTime(time,false);
+                    }
                 }
                 item.effects.push(descriptor);
             }
@@ -415,6 +447,10 @@
             var l=comp.layer(i);
             add([l.name,l.comment,l.matchName,l.parent?l.parent.index:0,l.enabled,l.locked,l.startTime,l.inPoint,l.outPoint,
                 l.stretch,l.solo,l.shy,l.threeDLayer,l.guideLayer,l.motionBlur,l.label,String(l.blendingMode)]);
+            if(l.comment===prefix+"presenter"){
+                add([l.source?l.source.id:0,l.audioEnabled,l.timeRemapEnabled]);
+                if(l.timeRemapEnabled)visit(l.property("ADBE Time Remapping"));
+            }
             for(var g=0;g<groups.length;g++)visit(l.property(groups[g]));
         }
         return String(hash);
@@ -473,7 +509,7 @@
     }
     function info(l,m){
         return {ok:true,sceneId:m.sceneId,revision:m.revision,name:l.name,startTime:l.startTime,duration:l.source.duration,
-            idea:m.idea || "",style:m.style || null};
+            idea:m.idea || "",style:m.style || null,split:!!m.split};
     }
     function near(actual,expected,tolerance){
         if(array(expected)){
@@ -522,8 +558,27 @@
         return [Math.floor(Math.min.apply(null,xs)),Math.floor(Math.min.apply(null,ys)),
             Math.ceil(Math.max.apply(null,xs)),Math.ceil(Math.max.apply(null,ys))];
     }
+    // Keep final bounds for visual review. A fully departed label that was
+    // readable earlier is different from a label cut by the frame edge.
+    function completedTextExit(inner,layer,end,b){
+        if(!(b[2]<=0 || b[3]<=0 || b[0]>=inner.width || b[1]>=inner.height))return false;
+        var opacity=layer.property("ADBE Transform Group").property(transforms.opacity);
+        function inside(time){
+            var rect=textBounds(layer,time);
+            return opacity.valueAtTime(time,false)>5 && rect[0]>=0 && rect[1]>=0 &&
+                rect[2]<=inner.width && rect[3]<=inner.height && rect[2]>rect[0] && rect[3]>rect[1];
+        }
+        var frames=Math.round(end/inner.frameDuration),steps=Math.min(8,frames);
+        for(var i=0;i<steps;i++){
+            var time=Math.round(i*frames/steps)*inner.frameDuration;
+            if(inside(time) && (inside(time+inner.frameDuration) || (time>=inner.frameDuration && inside(time-inner.frameDuration))))return true;
+        }
+        return false;
+    }
     function matchesEffect(actual,spec){
-        return actual && actual.type===spec.type && actual.name==="MG · "+spec.type && near(actual.amount,spec.amount,0.006);
+        return actual && actual.type===spec.type && actual.name==="MG · "+spec.type && near(actual.amount,spec.amount,0.006) &&
+            (!own(spec,"color") || (near(actual.color,spec.color,0.006) && near(actual.opacity,spec.opacity,0.21) &&
+            near(actual.direction,spec.direction,0.006) && near(actual.distance,spec.distance,0.006)));
     }
     function missingEffect(expected,actual){
         if(actual.length+1!==expected.length)return -1;
@@ -537,9 +592,12 @@
         var result={checkedLayers:0,checkedKeys:0,smoothKeys:0,linearKeys:0,holdKeys:0,checkedEffects:0,
             checkedExpressions:0,duration:inner.duration,issues:[],texts:[],blankIntervals:[]};
         function issue(code,id,detail){if(result.issues.length<16)result.issues.push({code:code,id:id,detail:detail});}
-        matchReadback(inner.numLayers,nodes.length,0,"Вставка","число слоёв");
+        var split=inner.numLayers===nodes.length+2 && inner.layer(1).comment===prefix+"presenter" &&
+            inner.layer(inner.numLayers).comment===prefix+"backdrop";
+        var regionHeight=split?Math.floor(inner.height/2):inner.height;
+        matchReadback(inner.numLayers,nodes.length+(split?2:0),0,"Вставка","число слоёв");
         for(var i=0;i<nodes.length;i++){
-            var n=nodes[i],l=inner.layer(nodes.length-i),tag=nodeTag(l);
+            var n=nodes[i],l=inner.layer(nodes.length-i+(split?1:0)),tag=nodeTag(l);
             if(!tag || tag.id!==n.id || tag.type!==n.type || l.name!==(n.name || n.id))
                 fail("MOTION_AUDIT_FAILED","Проверка AE: состав или порядок слоёв изменился.");
             var readback=summary(l,end,true),g=l.property("ADBE Transform Group"),id=n.id;
@@ -562,10 +620,12 @@
                     else{
                         var incoming=p.keyInTemporalEase(nativeKey),outgoing=p.keyOutTemporalEase(nativeKey);
                         for(var axis=0;axis<incoming.length;axis++){
-                            matchReadback(incoming[axis].influence,50,0.05,id,"плавность входа "+field);
-                            matchReadback(outgoing[axis].influence,50,0.05,id,"плавность выхода "+field);
-                            matchReadback(incoming[axis].speed,0,0.005,id,"входная скорость "+field);
-                            matchReadback(outgoing[axis].speed,0,0.005,id,"выходная скорость "+field);
+                            var intended=temporalEase(key,axis,field);
+                            matchReadback(incoming[axis].influence,intended.influence,0.05,id,"плавность входа "+field);
+                            matchReadback(outgoing[axis].influence,intended.influence,0.05,id,"плавность выхода "+field);
+                            // AE reports zero speed on the side without an adjacent segment.
+                            if(nativeKey>1)matchReadback(incoming[axis].speed,intended.speed,0.005+Math.abs(intended.speed)*0.000001,id,"входная скорость "+field+" k"+nativeKey+" "+incoming[axis].speed+" / "+intended.speed);
+                            if(nativeKey<wanted.length)matchReadback(outgoing[axis].speed,intended.speed,0.005+Math.abs(intended.speed)*0.000001,id,"выходная скорость "+field+" k"+nativeKey+" "+outgoing[axis].speed+" / "+intended.speed);
                         }
                         result.smoothKeys++;
                     }
@@ -590,19 +650,21 @@
             tracks.push({opacity:g.property(transforms.opacity),scale:g.property(transforms.scale)});
             if(n.type!=="text")continue;
             var textProp=l.property("ADBE Text Properties").property("ADBE Text Document");
-            if(own(n,"text"))matchReadback(textProp.valueAtTime(0,true).text.replace(/\r\n?/g,"\n"),n.text.replace(/\r\n?/g,"\n"),0,id,"исходный текст");
+            if(own(n,"text") && !n.counter)matchReadback(textProp.valueAtTime(0,true).text.replace(/\r\n?/g,"\n"),n.text.replace(/\r\n?/g,"\n"),0,id,"исходный текст");
             if(n.font && readback.font!==n.font)issue("FONT_SUBSTITUTED",id,"AE использует "+readback.font+" вместо запрошенного "+n.font+".");
             if(n.counter){
                 if(!textProp.expressionEnabled || textProp.expressionError || !readback.counter)
                     fail("MOTION_AUDIT_FAILED","Проверка AE: ошибка выражения счётчика "+id+".");
                 var c=n.counter, expected=(c.prefix || "")+c.to.toFixed(c.decimals || 0)+(c.suffix || "");
+                var firstValue=(c.prefix || "")+c.from.toFixed(c.decimals || 0)+(c.suffix || "");
+                matchReadback(textProp.valueAtTime(0,false).text,firstValue,0,id,"начальное значение счётчика");
                 matchReadback(textProp.valueAtTime(c.end,false).text,expected,0,id,"значение счётчика в конце выражения");
                 if(textProp.valueAtTime(end,false).text!==expected)issue("COUNTER_FINAL",id,"На последнем видимом кадре счётчик ещё не достиг заданного итога.");
                 result.checkedExpressions++;
             }
             var b=textBounds(l,end),o=g.property(transforms.opacity).valueAtTime(end,false);
             if(result.texts.length<40)result.texts.push({id:id,bounds:b,opacity:Math.round(o)});
-            if(o>5 && (b[0]<-1 || b[1]<-1 || b[2]>inner.width+1 || b[3]>inner.height+1))
+            if(o>5 && (b[0]<-1 || b[1]<-1 || b[2]>inner.width+1 || b[3]>regionHeight+1) && !completedTextExit(inner,l,end,b))
                 issue("TEXT_CLIPPED",id,"В конце кадра часть видимого текста выходит за композицию.");
         }
         // Visibility samples are evidence, not proof of a design defect. The creative
@@ -639,7 +701,107 @@
         audit.nativeFixes=[{code:"EFFECT_RESTORED",id:missing.id,detail:"AE восстановил запланированный эффект "+missing.spec.type+" и повторно проверил сцену."}];
         return audit;
     }
-    function snapshot(compact){
+    // Read only tagged nodes of the closest compatible plugin precomps. Times
+    // are relative to the inner composition; outPoint itself is exclusive.
+    function filmEdge(layer,meta,before,frameDuration,gap){
+        var source=layer.source,at=before?Math.max(0,source.duration-frameDuration):0;
+        var edge={touching:gap===0,gapFrames:gap,idea:String(meta.idea||"").substr(0,260),nodes:[]};
+        if(layer.stretch!==100 || layer.parent || layer.timeRemapEnabled || layer.hasTrackMatte ||
+            Math.abs(layer.inPoint-layer.startTime)>0.00001 ||
+            Math.abs(layer.outPoint-layer.startTime-source.duration)>0.00001 ||
+            wrapperState(layer)!==meta.wrapper) {edge.touching=false;return edge;}
+        for(var i=1;i<=source.numLayers && edge.nodes.length<12;i++){
+            var l=source.layer(i),tag=nodeTag(l);
+            if(!tag || tag.type==="null" || !l.enabled || l.threeDLayer || l.inPoint>at+0.00001 || l.outPoint<=at)continue;
+            try{
+                var node=summary(l,at,true);
+                if(node.opacity<1)continue;
+                var fields=["id","type","position","scale","rotation","opacity","anchor","fill","stroke","strokeWidth","size","roundness","font","fontSize"],out={};
+                for(var j=0;j<fields.length;j++)if(own(node,fields[j]))out[fields[j]]=node[fields[j]];
+                if(node.mask || node.effects || node.points)out.complex=true;
+                if(l.parent){
+                    // Position is parent-local. Never infer a screen-space match.
+                    out.parented=true;delete out.position;
+                }else if(node.position && source.duration>=2*frameDuration){
+                    var t=before?at-frameDuration:at+frameDuration;
+                    var alt=l.property("ADBE Transform Group").property(transforms.position).valueAtTime(Math.max(0,t),false);
+                    var sign=before?1:-1;
+                    out.delta=[sign*(node.position[0]-alt[0]),sign*(node.position[1]-alt[1])];
+                }
+                edge.nodes.push(out);
+            }catch(unsupportedNode){}
+        }
+        return edge;
+    }
+    function filmNeighbors(c,request){
+        var result={},best={},distance={},fd=c.frameDuration;
+        if(!request || !request.plan || !request.layer || request.end<=request.start)return result;
+        for(var i=1;i<=c.numLayers;i++){
+            var l=c.layer(i),m=outerTag(l);
+            if(!m || !l.enabled || m.sceneId===request.sceneId || !!m.split!==(request.split===true))continue;
+            if(m.filmLayer ? m.filmLayer!==request.layer || m.filmClient!==request.client :
+                m.sceneId.indexOf("motion-"+request.plan+"-")!==0)continue;
+            var style=m.style||{},wanted=request.style||{};
+            if(style.id!==wanted.id || style.version!==wanted.version)continue;
+            var end=Math.round(l.outPoint/fd),start=Math.round(l.inPoint/fd);
+            var side,gap;
+            if(end<=request.start){side="before";gap=request.start-end;}
+            else if(start>=request.end){side="after";gap=start-request.end;}
+            else continue;
+            if(!best[side] || distance[side]>gap){best[side]=l;distance[side]=gap;}
+        }
+        for(var key in best)if(own(best,key)){
+            try{result[key]=filmEdge(best[key],outerTag(best[key]),key==="before",fd,distance[key]);}catch(unavailable){}
+        }
+        return result;
+    }
+    function markFilm(meta,req){
+        if(typeof req.filmLayer==="number" && req.filmLayer>0 && typeof req.filmClient==="string"){
+            if(req.split===true)meta.split=true;
+            meta.filmLayer=req.filmLayer;meta.filmClient=req.filmClient.substr(0,100);
+        }
+    }
+    // Read a small, non-rendered description of linked inserts. No layer names,
+    // source paths, transcript or raw keyframe data leave the host here.
+    function lessonSnapshot(){
+        var comp=activeComp(), items=[],solo=false,i;
+        for(i=1;i<=comp.numLayers;i++)if(comp.layer(i).solo)solo=true;
+        for(i=1;i<=comp.numLayers;i++){
+            var l=comp.layer(i),start=Math.max(0,l.inPoint),end=Math.min(comp.duration,l.outPoint);
+            if(!l.enabled || l.guideLayer || (solo && !l.solo) || end<=start)continue;
+            var m=outerTag(l), marker=/^AI_BROLL_COMMAND_ID:([A-Za-z0-9_-]{8,80})$/.exec(String(l.comment||""));
+            if(!m && !marker)continue;
+            var row={id:l.id,link:m?m.sceneId:marker[1],source:l.source?l.source.id:0,start:start,end:end};
+            if(m){
+                var stats={revision:m.revision,layers:0,texts:0,colors:[],smooth:0,linear:0,hold:0,shadows:0};
+                for(var k=1;k<=l.source.numLayers;k++){
+                    var child=l.source.layer(k);
+                    if(!child.enabled || child.guideLayer || (m.split && !nodeTag(child)))continue;
+                    stats.layers++;
+                    try{
+                        var node=summary(child,Math.max(0,(child.inPoint+child.outPoint)/2),true);
+                        if(node.text)stats.texts++;
+                        if(node.fill && stats.colors.length<4){
+                            var rgb="";
+                            for(var channel=0;channel<3;channel++)
+                                rgb+=("0"+Math.max(0,Math.min(255,Math.round(node.fill[channel]*255))).toString(16)).slice(-2);
+                            if((","+stats.colors.join(",")+",").indexOf(","+rgb+",")<0)stats.colors.push(rgb);
+                        }
+                        var keys=node.keys||{};
+                        for(var name in keys)if(own(keys,name)){
+                            var values=keys[name];
+                            for(var v=0;v<values.length-1;v++)stats[values[v].ease]++;
+                        }
+                        for(var e=0;node.effects && e<node.effects.length;e++)if(node.effects[e].type==="shadow")stats.shadows++;
+                    }catch(ignore){stats.partial=true;}
+                }
+                row.motion=stats;
+            }
+            items.push(row);
+        }
+        return {ok:true,context:{projectFile:projectFile(),compId:comp.id,items:items}};
+    }
+    function snapshot(compact,film){
         var c=activeComp(),ctx={compId:c.id,projectFile:projectFile(),name:c.name,width:c.width,height:c.height,
             duration:c.duration,frameDuration:c.frameDuration,frameRate:c.frameRate,time:c.time,pixelAspect:c.pixelAspect,
             displayStartTime:c.displayStartTime,backgroundColor:c.bgColor,layerCount:c.numLayers,layers:[],scenes:[]};
@@ -659,6 +821,17 @@
             }
             ctx.scenes.push(sc);
         }
+        if(film){
+            // Replacement keeps the layout that is actually on the timeline.
+            for(var s=0;s<ctx.scenes.length;s++)
+                if(ctx.scenes[s].sceneId===film.sceneId)film.split=ctx.scenes[s].split;
+            if(film.split===true && filmPresenter){
+                try{ctx.presenter=filmPresenter(c,film.layer,null,film.start*c.frameDuration,(film.end-film.start)*c.frameDuration);}
+                catch(unsupported){ctx.presenter=null;}
+            }
+            film.split=!!ctx.presenter;
+            ctx.neighbors=filmNeighbors(c,film);
+        }
         return {ok:true,context:ctx};
     }
     function group(title,run){
@@ -674,11 +847,30 @@
         try{cleanup();}catch(rollback){fail("MOTION_ROLLBACK_FAILED","Не удалось восстановить сцену. Используйте Edit → Undo в AE. "+(rollback.message || rollback));}
         fail("MOTION_BUILD_ROLLED_BACK",String(error.message || error));
     }
-    function build(comp, id, scene, name) {
+    function build(comp, id, scene, name, req, start) {
         var inner=app.project.items.addComp(name,comp.width,comp.height,comp.pixelAspect,scene.duration,comp.frameRate);
         try {
             inner.comment=prefix+"scene/"+id;
+            var split=req && req.split===true;
+            if(split){
+                if(!filmPresenter || !req.presenter || !req.filmLayer || typeof req.filmClient!=="string")changed();
+                var cut=Math.floor(inner.height/2);
+                // The model uses local upper-frame coordinates. Cover transparency
+                // so a second copy of the original face cannot show through.
+                var base=applyNode(inner,{type:"rect",id:"base",name:"Фон · верхняя половина",
+                    size:[inner.width,cut],position:[inner.width/2,cut/2],fill:[.06,.065,.075]},null);
+                base.comment=prefix+"backdrop";
+                for(var k=0;k<scene.layers.length;k++){
+                    var n=scene.layers[k];
+                    if(!n.parent && !n.position && !(n.keys && n.keys.position))n.position=[inner.width/2,cut/2];
+                }
+            }
             updateScene(inner,scene.layers,true);
+            if(split){
+                var view=filmPresenter(comp,req.filmLayer,inner,start,scene.duration,req.presenter);
+                if(!view)changed();
+                view.comment=prefix+"presenter";
+            }
             return inner;
         } catch(e) {
             try { inner.remove(); }
@@ -812,7 +1004,7 @@
             seen[key]=true;
             for(j=0;j<expected.layers.length && expected.layers[j].id!==id;j++){}
             if(j===expected.layers.length)invalid("Слой не принадлежит создаваемой вставке.");
-            var layer=inner.layer(expected.layers.length-j),tag=nodeTag(layer);
+            var layer=inner.layer(expected.layers.length-j+(s.meta.split?1:0)),tag=nodeTag(layer);
             if(!tag || tag.id!==id)changed();
             operations.push(prepareCorrection(patch,expected.layers[j],layer,expected.duration));
         }
@@ -846,13 +1038,14 @@
         return group("Motion Graphics · "+name,function(){
             var inner=null,l=null;
             try{
-                inner=build(c,id,scene,name);
+                inner=build(c,id,scene,name,req,start);
                 var audit=inspectStaged(inner,scene);
                 l=c.layers.add(inner);l.name=name;l.startTime=start;l.inPoint=start;l.outPoint=Math.min(c.duration,start+inner.duration);
+                if(req.filmLayer && placeFilmGraphic)placeFilmGraphic(c,l);
                 inspectWrapper(c,l,scene,start,foreign);
                 var meta={sceneId:id,revision:1,layer:l.id,comp:c.id,source:inner.id,backup:0,hash:signature(inner),wrapper:wrapperState(l),
                     sourceName:inner.name,idea:idea,style:style};
-                store(l,meta);return freshScope(req,l,meta,foreign,audit);
+                markFilm(meta,req);store(l,meta);return freshScope(req,l,meta,foreign,audit);
             }catch(e){recover(e,function(){if(l)l.remove();if(inner)inner.remove();});}
         });
     }
@@ -867,7 +1060,8 @@
         return group("Motion Graphics · Заменить",function(){
             var fresh=null, oldComment=l.comment, oldName=l.name, wrapper=wrapperState(l);
             try {
-                fresh=build(s.comp,m.sceneId,scene,name);
+                if(!!m.split!==(req.split===true) || (m.split && m.filmLayer!==req.filmLayer))changed();
+                fresh=build(s.comp,m.sceneId,scene,name,req,l.startTime);
                 var audit=inspectStaged(fresh,scene);
                 fresh.name=name+" ("+fresh.id+")";
                 var hash=signature(fresh);
@@ -878,7 +1072,7 @@
                 history.push(previous);
                 var next={sceneId:m.sceneId,revision:m.revision+1,layer:l.id,comp:s.comp.id,source:fresh.id,
                     backup:old.id,history:history,hash:hash,wrapper:wrapper,sourceName:fresh.name,idea:idea,style:style};
-                store(l,next);
+                markFilm(next,req);store(l,next);
                 return freshScope(req,l,next,foreign,audit);
             } catch(e) {
                 recover(e,function(){
@@ -960,12 +1154,18 @@
                 inner.comment=prefix+"reconstruction/"+ticket;
                 var audit=inspectStaged(inner,scene);
                 matchReadback(inner.duration,duration,0.0001,"Реконструкция","длительность");
-                for(var j=0;j<times.length;j++){
-                    saveLocalFrame(inner,times[j],files[j],j+1);
+                if(req.sequential!==true)for(var j=0;j<times.length;j++){
+                    // Compatibility with pre-sequential panels and headless clients.
+                    inner.saveFrameToPng(times[j],files[j]);
+                    var deadline=(new Date()).getTime()+5000;
+                    while(!files[j].exists || files[j].length<57){
+                        if((new Date()).getTime()>=deadline)break;
+                        $.sleep(40);
+                    }
                 }
                 if(timelineStamp(original,-1)!==stamp)changed();
                 inner.openInViewer();
-                return {ok:true,compId:inner.id,name:inner.name,audit:audit};
+                return {ok:true,compId:inner.id,name:inner.name,audit:audit,stamp:req.sequential===true?signature(inner):null};
             }catch(e){recover(e,function(){if(inner && !inner.usedIn.length)inner.remove();});}
         });
     }
@@ -980,15 +1180,6 @@
                 return {ok:true,context:{projectFile:projectFile(),compId:comp.id,width:comp.width,height:comp.height,frameDuration:comp.frameDuration}};
             }catch(e){recover(e,function(){if(comp && !comp.usedIn.length)comp.remove();});}
         });
-    }
-    function saveLocalFrame(comp,time,file,index){
-        comp.saveFrameToPng(time,file);
-        // AE queues PNG export. Keep its directory available until the frame exists.
-        var until=(new Date()).getTime()+5000;
-        while(!file.exists || file.length<57){
-            if((new Date()).getTime()>=until)invalid("After Effects не записал кадр "+index+".");
-            $.sleep(40);
-        }
     }
     function capture(req){
         var s=state(req),c=s.comp,l=s.layer;
@@ -1007,12 +1198,23 @@
         }
         return {ok:true,sceneId:s.meta.sceneId,revision:s.meta.revision,frames:frames};
     }
-    api.motionContext=function(raw){return respond(function(){return snapshot(raw ? read(raw).compact===true : false);});};
+    api.motionContext=function(raw){return respond(function(){var req=raw?read(raw):{};return req.lesson===true?lessonSnapshot():snapshot(req.compact===true,req.film);});};
     api.motionApply=function(raw){return respond(function(){return create(read(raw));});};
     api.motionInspect=function(raw){return respond(function(){return inspect(read(raw));});};
     api.motionReplace=function(raw){return respond(function(){return replace(read(raw));});};
     api.motionUndo=function(raw){return respond(function(){return undo(read(raw));});};
     api.motionFrames=function(raw){return respond(function(){return capture(read(raw));});};
+    api.referenceFrame=function(raw){return respond(function(){
+        var req=read(raw), c=target(req),dir=frameDirectory(req),ticket=identifier(req.ticket);
+        if(dir.name!=="ai-broll-motion-"+ticket || c.comment!==prefix+"reconstruction/"+ticket ||
+            signature(c)!==req.stamp)changed();
+        var i=number(req.firstIndex,1,6),t=number(list(req.times,1,1)[0],0,c.duration);
+        if(i!==Math.floor(i))invalid("Неверный индекс кадра.");
+        var f=new File(dir.fsName+"/frame-"+i+".png");
+        if(f.exists)invalid("Этот кадр уже создан.");
+        c.saveFrameToPng(t,f);
+        return {ok:true};
+    });};
     api.referenceReconstruct=function(raw){return respond(function(){return referenceReconstruct(read(raw));});};
     api.motionStyleTestTarget=function(raw){return respond(function(){return styleTestTarget(read(raw));});};
     api.motionAudit=function(raw){return respond(function(){return auditReview(read(raw));});};

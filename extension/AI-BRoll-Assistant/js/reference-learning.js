@@ -24,9 +24,9 @@
         parent.appendChild(node);
         return node;
     }
-    function api(action, body, timeout) {
+    function api(action, body, timeout, monitor) {
         return AIBrollHelper.requestJson("/motion/learning/" + action, {
-            method:"POST", body:body || {}, timeout:timeout || 30000
+            method:"POST", body:body || {}, timeout:timeout || 30000, monitor:monitor
         });
     }
     function status(message, kind) {
@@ -59,6 +59,7 @@
         el("Stop").disabled = !busy || job.stopped || job.writing;
         if (el("StyleBox") && styleSession) {
             el("StyleExclude").disabled = el("StyleQueue").disabled = busy || !source;
+            el("StyleOnly").disabled = busy || !source;
             el("StyleTrain").disabled = busy || !styleSession.items.length;
             el("StyleClose").disabled = busy;
         }
@@ -72,7 +73,11 @@
                 el("Progress").max = update.total;
                 el("Progress").value = update.done;
             } else el("Progress").removeAttribute("value");
-            if (update.stage) status(update.stage, "loading");
+            if (update.stage) {
+                var marker=[update.stage,update.done,update.total].join("|");
+                if(active.renew && marker!==active.marker){ active.renew();active.marker=marker; }
+                status(update.stage, "loading");
+            }
         } catch (_) { /* The main request reports final network errors. */ }
         if (job === active) active.timer = window.setTimeout(function () { void progress(active); }, 900);
     }
@@ -95,6 +100,7 @@
             window.clearTimeout(active.timer);
             job = null;
             controls();
+            if (active.analyzing) checkSaved();
         }
     }
     function stop() {
@@ -208,6 +214,7 @@
         el("Start").max = el("End").max = meta.times.length;
         el("Seek").max = meta.times.length - 1;
         el("NativeOption").hidden = !(meta.hasFasterFrames || meta.fps > 30.01);
+        el("Economy").checked = Boolean(restore && restore.economy);
         el("NativeRate").checked = Boolean(restore && restore.originalFps);
         el("Mode").value = restore ? restore.mode : "full";
         el("Focus").value = restore ? restore.focus || "" : "";
@@ -234,11 +241,15 @@
             await openSource(active, path);
         }, true);
     }
+    function includedFrames(plan) {
+        return plan.frameCount-plan.exclusions.reduce(function(n,r){return n+r.endFrame-r.startFrame+1;},0);
+    }
     function renderStyleQueue() {
         if (!styleSession) return;
         var ranges = el("StyleRanges"), rows = el("StyleItems");
         ranges.textContent = ""; rows.textContent = "";
         var plan = source && styleSession.byVideo.get(source.videoId);
+        el("StyleQueue").textContent=plan?.exclusions.length?"В очередь без исключённых кадров":"В очередь весь ролик";
         (plan ? plan.exclusions : []).forEach(function (range, index) {
             var row = append(ranges, "div", undefined, "ref-row");
             append(row, "span", "Исключены кадры " + (range.startFrame+1) + "–" + (range.endFrame+1));
@@ -249,7 +260,7 @@
         styleSession.items.forEach(function (plan, index) {
             var row = append(rows, "div", undefined, "ref-row style-entry");
             append(row, "strong", plan.name);
-            append(row, "span", plan.frameCount + " кадр. · исключений " + plan.exclusions.length, "hint");
+            append(row, "span", "Кадров в разборе — "+includedFrames(plan)+" из "+plan.frameCount, "hint");
             var open = append(row, "button", "Открыть в плеере", "button secondary compact-button");
             open.type = "button";
             open.onclick = function () { void run("Открываем ролик…",function (active) { return openSource(active,plan.path); },true); };
@@ -265,13 +276,20 @@
             plan = {videoId:source.videoId,path:source.filePath,name:source.name,frameCount:source.meta.frameCount,exclusions:[]};
             styleSession.byVideo.set(source.videoId,plan);
         }
+        plan.economy = el("Economy").checked;
         plan.originalFps = el("NativeRate").checked;
         plan.focus = el("Focus").value.trim();
         return plan;
     }
-    function queueStyleVideo() {
+    function queueStyleVideo(onlySelected) {
         if (!source || !styleSession) return;
         var plan=stylePlan();
+        if(onlySelected===true){
+            var ranges=[];
+            if(first>0)ranges.push({startFrame:0,endFrame:first-1});
+            if(last+1<plan.frameCount)ranges.push({startFrame:last+1,endFrame:plan.frameCount-1});
+            plan.exclusions=ranges;
+        }
         if (!styleSession.items.includes(plan)) {
             if (styleSession.items.length>=20) throw new Error("В очереди может быть до 20 видео.");
             styleSession.items.push(plan);
@@ -285,6 +303,7 @@
         if (styleSession?.id!==profile.id)
             styleSession={id:profile.id,items:[],byVideo:new Map(),receive:receive};
         else styleSession.receive=receive;
+        window.AIBrollProfile?.studio("queue");
         el("StyleBox").hidden=false;
         el("StyleTitle").textContent="Ролики для стиля «"+(profile.draft || profile.versions[profile.versions.length-1]).title+"»";
         renderStyleQueue();
@@ -294,23 +313,24 @@
         void run("Готовим анализ клиентского стиля…",async function (active) {
             var session=styleSession;
             if (!session || !session.items.length) return;
-            var count=session.items.reduce(function (n,plan) { return n+plan.frameCount; },0);
+            var count=session.items.reduce(function (n,plan) { return n+includedFrames(plan); },0);
             if (count>150 && !await window.AIBrollDialog.confirm(
-                "В исходниках "+count+" кадров. Helper обработает ролики по частям. Длинные ролики требуют больше времени и запросов к Codex.",
+                "Для анализа выбрано "+count+" кадров. Helper обработает ролики по частям. Длинные ролики требуют больше времени и запросов к Codex.",
                 {title:"Разобрать "+session.items.length+" видео?",acceptLabel:"Разобрать"})) { status(""); return; }
             var analysed=[];
             for (var i=0;i<session.items.length;i++) {
                 check(active);
                 var plan=session.items[i];
                 status("Ролик "+(i+1)+" из "+session.items.length+" · "+plan.name,"loading");
-                var result=await api("analyzeStyle",{videoId:plan.videoId,exclusions:plan.exclusions,originalFps:plan.originalFps,
-                    focus:plan.focus,jobId:active.id},60*60000);
+                var result=await api("analyzeStyle",{videoId:plan.videoId,exclusions:plan.exclusions,originalFps:plan.originalFps,economy:plan.economy,
+                    focus:plan.focus,jobId:active.id},30*60000,active);
                 analysed=analysed.concat(result.reports.map(function (report) { return report.id; }));
             }
             check(active);
             var added=await session.receive(Array.from(new Set(analysed)));
             session.items.length=0;
             renderStyleQueue();
+            window.AIBrollProfile?.studio("styles");
             status(added ? "Разборы готовы. Проверьте предложения в клиентском стиле." :
                 "Эти разборы уже добавлены в стиль.","success");
         },true);
@@ -318,6 +338,8 @@
     function showPosition(index) {
         current = index;
         el("Seek").value = index;
+        var ratio=index/Math.max(1,source.meta.times.length-1);
+        el("Strip").style.setProperty("--playhead","calc("+100*ratio+"% - "+3*ratio+"px)");
         var meta = source.meta;
         el("Time").textContent = time(meta.times[index]) + " / " + time(meta.duration);
         el("Position").textContent = "Кадр " + (index + 1) + " из " + meta.times.length;
@@ -372,6 +394,86 @@
         }
         return Math.max(first < last ? 2 : 1, count);
     }
+    function paintHandles() {
+        if (!source) return;
+        var strip=el("Strip"), count=source.meta.times.length;
+        strip.classList.toggle("narrow",strip.clientWidth*(last-first+1)/count < 32);
+        ["LeftGrip","RightGrip"].forEach(function (key,index) {
+            var handle=el(key), frame=index?last:first;
+            handle.style.left="clamp(7px, "+(100*(frame+index)/count)+"%, calc(100% - 7px))";
+            handle.setAttribute("aria-valuemin",String(index?first+1:1));
+            handle.setAttribute("aria-valuemax",String(index?count:last+1));
+            handle.setAttribute("aria-valuenow",String(frame+1));
+            handle.setAttribute("aria-valuetext","Кадр "+(frame+1)+" · "+time(source.meta.times[frame]));
+        });
+    }
+    function wireGrip(key,start) {
+        var handle=el(key), drag=null;
+        function move(index) {
+            if(!source || job) return;
+            var max=source.meta.times.length-1;
+            if(start) first=Math.max(0,Math.min(last,index));
+            else last=Math.max(first,Math.min(max,index));
+            updateSelection();
+        }
+        handle.addEventListener("pointerdown",function(event){
+            if(!source || job || drag || event.button!==0 || !event.isPrimary)return;
+            event.preventDefault();
+            player.pause();
+            handle.focus({preventScroll:true});
+            handle.setPointerCapture(event.pointerId);
+            drag={id:event.pointerId,origin:event.clientX,frame:start?first:last,
+                width:el("Strip").getBoundingClientRect().width};
+        });
+        function dragTo(event){
+            if(!drag || drag.id!==event.pointerId || !drag.width)return;
+            move(drag.frame+Math.round((event.clientX-drag.origin)*source.meta.times.length/drag.width));
+        }
+        handle.addEventListener("pointermove",dragTo);
+        handle.addEventListener("pointerup",function(event){
+            if(drag && drag.id===event.pointerId){dragTo(event);drag=null;}
+        });
+        handle.addEventListener("lostpointercapture",function(){drag=null;});
+        handle.addEventListener("pointercancel",function(){drag=null;});
+        handle.addEventListener("keydown",function(event){
+            if(!source || job)return;
+            var step=event.shiftKey?10:1, frame=start?first:last;
+            if(event.key==="ArrowLeft"||event.key==="ArrowDown")frame-=step;
+            else if(event.key==="ArrowRight"||event.key==="ArrowUp")frame+=step;
+            else if(event.key==="Home")frame=0;
+            else if(event.key==="End")frame=source.meta.times.length-1;
+            else return;
+            event.preventDefault();move(frame);
+        });
+    }
+    var checkpointTimer, checkpointEpoch=0;
+    function selectionInput() {
+        return {videoId:source.videoId,startFrame:first,endFrame:last,mode:el("Mode").value,
+            focus:el("Focus").value.trim(),originalFps:el("NativeRate").checked,economy:el("Economy").checked};
+    }
+    function checkSaved() {
+        var epoch=++checkpointEpoch;
+        window.clearTimeout(checkpointTimer);
+        el("Checkpoint").hidden=true;
+        el("Analyze").textContent="Анализировать фрагмент";
+        if(!source || !el("StyleBox").hidden)return;
+        var input=selectionInput();
+        checkpointTimer=window.setTimeout(async function(){
+            try{
+                var saved=await api("checkpoint",input,8000);
+                if(epoch!==checkpointEpoch || !source || input.videoId!==source.videoId || !el("StyleBox").hidden)return;
+                if(saved.complete){
+                    el("Analyze").textContent="Открыть готовый разбор";
+                    el("Checkpoint").textContent="Этот фрагмент уже разобран. Новый запрос не потребуется.";
+                }else if(saved.parts){
+                    el("Analyze").textContent="Продолжить разбор";
+                    el("Checkpoint").textContent="Сохранено частей — "+saved.parts+" · кадров — "+saved.frames+
+                        ". Перед продолжением Helper проверит сохранённые данные.";
+                }else return;
+                el("Checkpoint").hidden=false;
+            }catch(_){ /* A checkpoint is optional. The main request validates the file again. */ }
+        },250);
+    }
     function updateSelection() {
         var times = source.meta.times;
         el("Start").value = first + 1;
@@ -380,6 +482,8 @@
         el("EndTime").textContent = time(times[last]);
         el("Selection").style.left = (100 * first / times.length) + "%";
         el("Selection").style.width = (100 * (last - first + 1) / times.length) + "%";
+        paintHandles();
+        checkSaved();
         var count = countFrames();
         var duration = afterSelection() - times[first];
         el("Estimate").textContent = "Фрагмент " + time(duration) + " · кадров для разбора " + count +
@@ -392,7 +496,6 @@
         frame = Math.max(0, Math.min(Math.round(frame), source.meta.times.length - 1));
         if (name === "Start") { first = frame; last = Math.max(first, last); }
         else { last = frame; first = Math.min(first, last); }
-        seek(frame);
         updateSelection();
     }
     async function history() {
@@ -475,11 +578,24 @@
             } else richLine(box, "Речь", audio.speech === "local-model-unavailable" ?
                 "Локальная модель недоступна." : "Нет распознанных слов.");
         }
+        (data.shadows||[]).forEach(function(s){
+            var side={left:"слева",right:"справа",top:"сверху",bottom:"снизу"}[s.side];
+            richLine(box,s.id+" · возможная тень "+side,"Затемнение на "+s.extent+" пикс. уменьшенного кадра · наблюдений "+s.samples);
+        });
+        var kinds={globalShift:"Общий сдвиг",cut:"Склейка",flash:"Вспышка",wipe:"Шторка",fadeBlack:"Через чёрный",fadeWhite:"Через белый",blend:"Наплыв"};
+        (data.transitions||[]).forEach(function(e){
+            richLine(box,(kinds[e.kind]||e.kind)+" · оценка",time(e.time)+"–"+time(e.end));
+        });
         (data.motion || []).forEach(function (track) {
             var title = track.id + " · кадры " + (track.startFrame + 1) + "–" + (track.endFrame + 1);
             var notes = [curves[track.curve] || track.curve, certainty[track.confidence] ? "уверенность " + certainty[track.confidence] : ""];
             if (Number.isFinite(track.peakSpeed)) notes.push("пик " + Math.round(track.peakSpeed) + " пикс/с");
             if (Number.isFinite(track.peakTime)) notes.push(time(track.peakTime));
+            Object.keys(track.axes||{}).forEach(function(axis){
+                var a=track.axes[axis],label={cx:"X",cy:"Y",width:"Ширина",height:"Высота",contrast:"Контраст"}[axis];
+                notes.push(label+" · "+(curves[a.curve]||a.curve)+" "+time(a.from)+"–"+time(a.to));
+            });
+            if(track.ambiguous)notes.push("Возможна потеря объекта");
             richLine(box, title, notes.filter(Boolean).join(" · ") || "Наблюдаемое движение");
             drawTrack(box, track.samples, item.meta);
         });
@@ -509,6 +625,11 @@
             compareFrame();
         }
         var lines = [data.summary].concat(data.observations || []);
+        (data.fits||[]).forEach(function(f){
+            lines.push(f.id+" · "+f.trackId+" · "+(f.reason||f.keyCount+" ключей. Расчётная погрешность позиции до "+f.positionErrorPx.toFixed(1)+" пикс., масштаба до "+f.scaleErrorPct.toFixed(2)+" п. п."));
+        });
+        var worst=frames.filter(function(f){return !!f.worstTile;}).sort(function(a,b){return b.worstTile.mae-a.worstTile.mae;})[0];
+        if(worst && worst.worstTile.mae>12)lines.push("Проверьте кадр "+(worst.index+1)+" · наибольшее локальное отличие в ячейке "+worst.worstTile.column+" × "+worst.worstTile.row+" сетки 12 × 12.");
         if (Number.isFinite(data.score)) lines.push("Среднее сходство пикселей на выбранных кадрах — " + percent(data.score) + ".");
         el("Differences").textContent = lines.filter(Boolean).join("\n");
     }
@@ -583,13 +704,18 @@
             if (mode === "element" && !focus) throw new Error(focusWarning);
             if (!await discardDraft()) { status(""); return; }
             var count = countFrames();
-            if (count > 150 && !await window.AIBrollDialog.confirm(el("Estimate").textContent +
-                " Длинный фрагмент расходует больше лимита Codex.", {title:"Начать подробный анализ?", acceptLabel:"Анализировать"})) {
+            var input=selectionInput();
+            var saved=await api("checkpoint",input,8000).catch(function(){return {};});
+            check(active);
+            var cost=saved.parts?" Уже сохранено частей — "+saved.parts+". Повтор незавершённой части может расходовать лимит.":"";
+            if (!saved.complete && (count > 150 || saved.parts) && !await window.AIBrollDialog.confirm(el("Estimate").textContent + cost +
+                " Длинный фрагмент расходует больше лимита Codex.", {title:saved.parts?"Продолжить разбор?":"Начать подробный анализ?", acceptLabel:saved.parts?"Продолжить":"Анализировать"})) {
                 status(""); return;
             }
             check(active);
-            var reply = await api("analyze", {jobId:active.id, videoId:source.videoId, startFrame:first, endFrame:last,
-                originalFps:el("NativeRate").checked, mode:mode, focus:focus}, 60 * 60000);
+            active.analyzing=true;
+            // Renew the local request only when Helper advances to a new step.
+            var reply = await api("analyze", Object.assign(input,{jobId:active.id}),30*60000,active);
             check(active);
             showResult(reply.analysis, source.filePath);
             status(reply.cached ? "Открыт сохранённый разбор. Повторного запроса к Codex не было." :
@@ -626,9 +752,13 @@
                 active.writing = true;
                 controls();
                 status("AE создаёт отдельную тестовую композицию…", "loading");
-                var built = await AIBrollCEP.referenceReconstruct({target:target, ticket:plan.ticket, scene:plan.scene,
+                var built = await AIBrollCEP.referenceReconstruct({sequential:true,target:target, ticket:plan.ticket, scene:plan.scene,
                     width:plan.width, height:plan.height, frameRate:plan.frameRate, times:plan.times, directory:plan.directory});
                 active.created = true;
+                if (built.stamp) {
+                    await window.AIBrollMotion.captureSequence({target:{compId:built.compId,projectFile:target.projectFile},
+                        ticket:plan.ticket,stamp:built.stamp},plan,plan.times,function(){check(active);},AIBrollCEP.referenceFrame);
+                }
                 active.writing = false;
                 controls();
                 status("Сравниваем кадры исходника и реконструкции…", "loading");
@@ -728,7 +858,7 @@
             event.preventDefault();
             drop.classList.remove("drag");
             if (job) return;
-            if (styleSession && event.dataTransfer.files.length > 1) {
+            if (styleSession && !el("StyleBox").hidden && event.dataTransfer.files.length > 1) {
                 var batch=Array.from(event.dataTransfer.files);
                 void run("Добавляем ролики…",async function (active) {
                     if (!await discardDraft()) { status(""); return; }
@@ -767,6 +897,15 @@
                 status("");
                 renderStyleQueue();
             });
+            el("StyleOnly").addEventListener("click",async function(){
+                if(job || !source || !styleSession)return;
+                var video=source, session=styleSession;
+                if(session.byVideo.get(video.videoId)?.exclusions.length &&
+                    !await window.AIBrollDialog.confirm("Заменить текущие исключения одним выделенным фрагментом?"))return;
+                if(job || source!==video || session!==styleSession)return;
+                try { queueStyleVideo(true);status("В очереди кадры "+(first+1)+"–"+(last+1)+".","success"); }
+                catch(error){ status(error.message,"error"); }
+            });
             el("StyleQueue").addEventListener("click",function () {
                 try { queueStyleVideo(); } catch(error) { status(error.message,"error"); }
             });
@@ -776,6 +915,7 @@
                     {title:"Закрыть очередь?",acceptLabel:"Закрыть"})) return;
                 styleSession=null;
                 el("StyleBox").hidden=true;
+                window.AIBrollProfile?.studio("styles");
             });
         }
         el("Play").addEventListener("click", play);
@@ -798,13 +938,23 @@
         });
         el("Prev").addEventListener("click", function () { seek(current - 1); });
         el("Next").addEventListener("click", function () { seek(current + 1); });
+        wireGrip("LeftGrip",true);
+        wireGrip("RightGrip",false);
+        el("ResetRange").addEventListener("click",function(){
+            if(!source || job)return;
+            first=0;last=source.meta.times.length-1;updateSelection();
+        });
+        if(window.ResizeObserver)new ResizeObserver(paintHandles).observe(el("Strip"));
+        else window.addEventListener("resize",paintHandles);
         el("Seek").addEventListener("input", function () { seek(Number(el("Seek").value)); });
         ["Start","End"].forEach(function (name) {
             el(name).addEventListener("change", function () { boundary(name, el(name).valueAsNumber - 1); });
             el("Mark" + name).addEventListener("click", function () { boundary(name, current); });
         });
         el("NativeRate").addEventListener("change", updateSelection);
+        el("Economy").addEventListener("change",checkSaved);
         function clearFocusWarning() {
+            checkSaved();
             if (!job && el("Status").textContent === focusWarning) status("");
         }
         el("Focus").addEventListener("input", clearFocusWarning);
@@ -835,6 +985,6 @@
         window.addEventListener("aibroll:connected", syncHistory);
         syncHistory();
     }
-    window.AIBrollReference = {openStyleSession:openStyleSession};
+    window.AIBrollReference = {openStyleSession:openStyleSession, refreshRange:checkSaved};
     document.addEventListener("DOMContentLoaded", start);
 }());

@@ -48,6 +48,18 @@ function createClientMediaPlanOperations(d) {
   }
   async function setClient(id, { clientId, confirmed } = {}) {
     await d.ensureLoaded(); const plan = d.getPlan(id); d.assertReady(plan);
+    return switchProject(plan,clientId,confirmed);
+  }
+  async function projectLibrary({projectFile,clientId,confirmed,revision,action}={}) {
+    await d.ensureLoaded();
+    if(!d.service)fail("CLIENT_MODULE_UNAVAILABLE","Библиотека недоступна.");
+    const binding=await d.service.binding(projectFile);
+    if(action==="list")return {binding,clients:await d.service.clients()};
+    if(action==="read")return {binding};
+    if(action!=="bind" || !clientId || typeof projectFile!=="string")fail("CLIENT_INVALID","Выберите проект и клиента Trends.");
+    return switchProject({snapshot:{target:{projectFile}}},clientId,confirmed,revision||null);
+  }
+  async function switchProject(plan,clientId,confirmed,expected) {
     if (!d.service || confirmed !== true) fail('CLIENT_CONFIRM_REQUIRED', 'Выберите и подтвердите клиента проекта.');
     const project = keyFor(plan);
     if (projectLocks.has(project)) fail('CLIENT_BUSY', 'Смена клиента уже выполняется.');
@@ -59,10 +71,14 @@ function createClientMediaPlanOperations(d) {
           fail('CLIENT_BUSY', 'Дождитесь загрузки или проверки вставки библиотеки перед сменой клиента.');
       }
       const old = await d.service.binding(plan.snapshot.target.projectFile);
-      if (old?.clientId === clientId) { await sync(plan); return d.view(plan); }
+      if(expected!==undefined && (old?.revision||null)!==expected)fail("CLIENT_SELECTION_CHANGED","Библиотека изменилась. Обновите список клиентов.");
+      if (old?.clientId === clientId) {
+        if(expected!==undefined)return {binding:old};
+        await sync(plan); return d.view(plan);
+      }
       await d.service.setBinding(plan.snapshot.target.projectFile, clientId);
       for (const p of related) { await sync(p); await d.persist(p); }
-      return d.view(plan);
+      return expected!==undefined ? {binding:await d.service.binding(plan.snapshot.target.projectFile)} : d.view(plan);
     } finally { projectLocks.delete(project); }
   }
   async function prepare(id, suggestionId, { confirmed, query, filter = 'all', replaceId } = {}) {
@@ -171,6 +187,6 @@ function createClientMediaPlanOperations(d) {
     if ((await currentBinding(plan)).revision !== binding.revision) fail('CLIENT_SELECTION_CHANGED', 'Клиент изменился во время подключения превью.');
     return result;
   }
-  return { sync, clients, setClient, prepare, select, download, thumb, preview, selection };
+  return { sync, projectLibrary, clients, setClient, prepare, select, download, thumb, preview, selection };
 }
 module.exports = { createClientMediaPlanOperations };

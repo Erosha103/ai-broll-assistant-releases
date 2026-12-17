@@ -139,6 +139,24 @@
         } catch (_) { return { code: "SESSION_FILE_JSON", error: "Файл сеанса Helper содержит некорректный JSON." }; }
         return { code: "SESSION_FILE_INVALID", error: "Файл сеанса Helper содержит некорректные параметры подключения." };
     }
+    // Store updates replace the versioned application folder. Resolve only
+    // the same signed package family if its previously selected path vanished.
+    async function refreshDesktopCli(modules, config) {
+        var file = config.codexPath || "";
+        var packaged = /[\\/]WindowsApps[\\/]OpenAI\.Codex_[\d.]+_(?:x64|arm64)__2p2nqsd0c76g0[\\/]app[\\/]resources[\\/]codex\.exe$/i;
+        if (!packaged.test(file) || modules.fs.existsSync(file)) return;
+        var system = modules.process.env.SystemRoot;
+        if (!system || !modules.path.isAbsolute(system)) return;
+        var ps = modules.path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        var query = "(Get-AppxPackage -Name OpenAI.Codex | Where-Object PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' | Select-Object -First 1).InstallLocation";
+        var folder = await new Promise(function(resolve) {
+            modules.childProcess.execFile(ps, ["-NoProfile","-NonInteractive","-Command",query],
+                { windowsHide:true, timeout:5000, shell:false, encoding:"utf8" },
+                function(error, stdout) { resolve(error ? "" : stdout.trim()); });
+        });
+        var next = modules.path.join(folder, "app", "resources", "codex.exe");
+        if (modules.path.isAbsolute(next) && packaged.test(next) && modules.fs.existsSync(next)) config.codexPath = next;
+    }
     function childEnvironment(modules, config) {
         var source = modules.process.env;
         var names = ["SystemRoot", "WINDIR", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
@@ -281,6 +299,7 @@
                 return;
             }
             var config = launcherConfig(modules);
+            await refreshDesktopCli(modules, config);
             var journal = window.AIBrollDiagnostics;
             var launchId = journal && journal.operationId();
             if (journal) journal.write("helper_start", "started", { operationId: launchId });
@@ -427,7 +446,8 @@
             var version = diagnostic.version ? String(diagnostic.version).slice(0, 100) + ". " : "";
             if (diagnostic.backend === "wsl2") { version = "Codex через WSL2. " + version; }
             var auth = diagnostic.authMode === "chatgpt" ? "Вход ChatGPT подтверждён. " : "";
-            status.textContent = version + auth + (diagnostic.failure ? diagnostic.failure.message :
+            var model = diagnostic.editingModelAvailable && diagnostic.editingModel === "gpt-6.3-astra" ? "GPT-6.3 Astra доступна. " : "";
+            status.textContent = version + auth + model + (diagnostic.failure ? diagnostic.failure.message :
                 "Безопасный запуск подтверждён. Можно создать монтажный план.");
             if (diagnostic.failure) { reportError(diagnostic.failure.message, "codexConnectionStatus", diagnostic.failure.code); }
             else { clearError("codexConnection"); }

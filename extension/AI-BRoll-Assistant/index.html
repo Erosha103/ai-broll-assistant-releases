@@ -6,24 +6,90 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src https: data: http://127.0.0.1:49361; media-src https: http://127.0.0.1:49361; connect-src http://127.0.0.1:49361;">
     <title>AI B-Roll Assistant</title>
     <link rel="stylesheet" href="./css/panel.css">
+    <link rel="stylesheet" href="./css/auto-studio.css">
 </head>
 <body>
     <div class="app">
         <nav class="quickbar" aria-label="Быстрый переход по панели">
+            <div class="studio-switch" role="group" aria-label="Вид панели">
+                <button id="autoView" type="button" aria-pressed="false">Авто</button>
+                <button id="fullView" type="button" aria-pressed="true">Полный</button>
+            </div>
             <button class="quickbar-progress" id="topBarProgress" type="button" aria-live="polite" aria-disabled="true">Загрузки не запущены</button>
             <progress class="quickbar-track" id="topBarProgressTrack" max="100" value="0" aria-label="Прогресс работы" hidden></progress>
             <span class="quickbar-connection" id="topBarConnection" role="status" aria-live="polite">Helper: подключение · Magnific: ожидает</span>
             <div class="quickbar-links">
                 <a href="#connectionTitle">Подключение</a>
+                <a href="#editTitle">Профиль</a>
                 <a href="#speechSpeedTitle">1. Скорость</a>
                 <a href="#speechTitle">2. Речь</a>
                 <a href="#captionsTitle">3. Субтитры</a>
                 <a href="#brollPlanTitle">4. План</a>
                 <a href="#brollCards">5. Материалы</a>
                 <a href="#brollApplyTitle">6. Вставка</a>
-                <a href="#refTitle">Обучение</a>
             </div>
         </nav>
+        <section hidden id="autoStudio" aria-label="Автомонтаж">
+            <div class="studio-heading"><h2>Автомонтаж</h2><span id="autoConnection"></span></div>
+            <div class="studio-box">
+                <label>Клиент<select id="autoClient"></select></label>
+                <div id="autoAdd" hidden>
+                    <input class="input" id="autoName" maxlength="100" placeholder="Имя нового клиента" aria-label="Имя нового клиента">
+                    <button class="button secondary" id="autoCreate" type="button">Добавить</button>
+                    <button class="button secondary" id="autoCancel" type="button">Отмена</button>
+                </div>
+                <div id="autoLayerSlot"></div>
+                <div class="studio-listen">
+                    <label>Скорость ×<input class="input" type="number" id="autoRate" min="1" max="2" step="0.01" value="1.1" inputmode="decimal"></label>
+                    <button type="button" class="button secondary" id="autoListen">Прослушать</button>
+                </div>
+                <div id="autoAudioSlot"></div>
+                <details id="autoSettings">
+                    <summary id="autoSummary">Настройки клиента</summary>
+                    <div class="studio-grid">
+                        <label>Речь<select id="autoLang"><option value="ru">Русский</option><option value="en">English</option></select></label>
+                        <label>Субтитры<select id="autoPreset"></select></label>
+                        <label>Motion<select id="autoStyle"></select></label>
+                    </div>
+                    <p id="autoSources"></p>
+                    <button type="button" class="button secondary" id="autoProfile">Источники и Trends ↗</button>
+                </details>
+                <details id="autoScript">
+                    <summary>Свой текст субтитров</summary>
+                    <textarea id="autoText" rows="5" placeholder="Вставьте точную речь вместо автораспознавания" aria-label="Текст речи"></textarea>
+                    <button class="button secondary" id="autoRead" type="button">Взять из «Речи»</button>
+                    <button class="button secondary" id="autoRewrite" type="button">Обновить титры</button>
+                </details>
+                <p>Скорость применится при первой сборке до синхронизации. Платные скачивания — с подтверждением.</p>
+                <button class="button primary" id="autoRun" type="button">Собрать ролик</button>
+                <button class="button secondary" id="autoStop" type="button" hidden>Остановить</button>
+                <progress hidden id="autoProgress" max="100"></progress>
+                <div id="autoStatus" role="status" aria-live="polite"></div>
+            </div>
+            <div class="studio-box">
+                <h3>Правки с Codex</h3>
+                <details id="autoModels">
+                    <summary id="autoModelLabel">Модель и уровень усилий</summary>
+                    <div class="studio-grid">
+                        <label>Модель правок<select id="autoModel"></select></label>
+                        <label>Уровень усилий<select id="autoEffort"></select></label>
+                    </div>
+                    <p id="autoModelHint" role="status"></p>
+                </details>
+                <div id="autoMessages" role="log"></div>
+                <textarea id="autoPrompt" maxlength="1800" rows="2" aria-label="Правка для Codex" placeholder="Например, сделай появление плашки №3 плавнее"></textarea>
+                <div class="studio-actions">
+                    <button id="autoMic" class="button secondary" type="button" aria-pressed="false">Диктовать</button>
+                    <button id="autoSend" class="button primary" type="button">Отправить</button>
+                </div>
+                <div id="autoProposal" hidden>
+                    <div id="autoPreview"></div>
+                    <button id="autoApply" class="button primary" type="button">Применить</button>
+                    <button id="autoDismiss" class="button secondary" type="button">Отменить</button>
+                </div>
+            </div>
+            <div id="autoFinishSlot"></div>
+        </section>
         <header class="app-header">
             <div class="brand-mark" aria-hidden="true">B</div>
             <div>
@@ -84,19 +150,277 @@
             </details>
         </section>
 
+        <section class="panel-block" id="editProfile" aria-labelledby="editTitle">
+            <div class="section-heading">
+                <h2 id="editTitle" tabindex="-1">Профиль проекта</h2>
+                <button class="button secondary compact-button" id="editLearn" type="button" aria-expanded="false">Обучение</button>
+            </div>
+            <p id="editFile" class="hint"></p>
+            <div class="edit-grid">
+                <label>Клиент<select id="editClient"></select></label>
+                <label>Стиль<select id="editStyle"></select></label>
+            </div>
+            <div id="editAdd" class="ref-row" hidden>
+                <input id="editName" aria-label="Имя клиента" placeholder="Имя клиента" maxlength="100">
+                <button class="button" id="editCreate" type="button">Добавить</button>
+                <button class="button secondary" id="editCancel" type="button">Отмена</button>
+            </div>
+            <p id="editSummary" class="hint"></p>
+            <details id="editDetails" class="compact-details" hidden>
+                <summary>Настройки монтажа и версия стиля</summary>
+                <div class="edit-grid">
+                    <label id="editRevision">Версия стиля<select id="editVersion"></select></label>
+                    <label>Меняю настройки<select id="editScope"><option value="base">Для клиента</option><option value="style">Только для стиля</option></select></label>
+                </div>
+                <p class="hint" id="editHelp"></p>
+                <div id="editSources" class="edit-grid"></div>
+                <p class="hint">Приоритеты влияют на автоматический подбор. В карточке можно выбрать любой источник вручную.</p>
+                <div id="editPace" class="edit-grid"></div>
+                <label>Пожелания к монтажу<textarea id="editWishes" rows="2" maxlength="600" placeholder="Например, возвращаться к спикеру перед выводом"></textarea></label>
+                <div class="ref-row">
+                    <button type="button" class="button secondary compact-button" id="editLibrary">Связать с Trends</button>
+                    <span class="hint" id="editBinding"></span>
+                    <button type="button" class="button secondary compact-button" id="editUnlink" hidden>Отвязать</button>
+                </div>
+                <button type="button" class="button secondary compact-button" id="editReset">Сбросить настройки</button>
+            </details>
+            <p id="editStatus" class="status info" role="status" hidden></p>
+        </section>
+        <div id="editStudio" hidden>
+            <div class="ref-row edit-tabs">
+                <button type="button" class="button secondary" id="editStyles">Стили клиентов</button>
+                <button type="button" class="button secondary" id="editGeneral">Общие знания</button>
+                <button type="button" class="button secondary" id="editBack">К монтажу</button>
+            </div>
+        <section id="clientStyles" class="panel-block ref-learning" aria-labelledby="styleTitle">
+            <div class="section-heading"><h2 id="styleTitle" tabindex="-1">Стили клиентов</h2></div>
+            <div class="ref-row">
+                <label class="style-wide">Стиль<select id="styleCatalog" aria-label="Клиентский стиль"></select></label>
+                <button type="button" class="button secondary" id="styleNew">Новый стиль</button>
+                <button type="button" class="button secondary" id="styleImport">Импорт</button>
+                <button type="button" class="button secondary" id="styleExport">Экспорт стилей</button>
+            </div>
+            <p id="styleStatus" class="status info" role="status" aria-live="polite" hidden></p>
+            <div id="editReport" hidden>
+                <p class="hint" id="editStats"></p>
+                <button type="button" class="button secondary" id="editApply">Применить к настройкам</button>
+            </div>
+            <fieldset id="styleEditor" hidden>
+                <div class="style-form">
+                    <label>Название<input id="styleName" maxlength="100"></label>
+                    <label>Клиенты через запятую<input id="styleClients" maxlength="900" placeholder="Например, Алла, Елена"></label>
+                </div>
+                <label>Описание<textarea id="styleDescription" rows="2" maxlength="600"></textarea></label>
+                <div class="ref-row">
+                    <button type="button" class="button secondary" id="styleTrain">Добавить ролики</button>
+                    <button type="button" class="button secondary" id="styleDuplicate">Дублировать</button>
+                    <button type="button" class="button secondary" id="styleArchive">В архив</button>
+                    <button type="button" class="button secondary" id="styleRemove" hidden>Удалить из списка</button>
+                </div>
+                <details id="styleProposals" class="compact-details" hidden>
+                    <summary id="styleProposalTitle"></summary>
+                    <div id="styleProposalList"></div>
+                    <div class="ref-row">
+                        <button type="button" class="button secondary" id="styleAutoAccept">Принять бесспорные</button>
+                        <button type="button" class="button primary" id="styleResolve">Применить решения</button>
+                    </div>
+                </details>
+                <details class="compact-details" id="styleRuleEditor">
+                    <summary id="styleRuleTitle">Правила черновика</summary>
+                    <div id="styleRules"></div>
+                    <button type="button" class="button secondary" id="styleAddRule">Добавить правило</button>
+                </details>
+                <details class="compact-details">
+                    <summary>Видеореференсы и сцены</summary>
+                    <div id="styleSources"></div>
+                </details>
+                <details class="compact-details">
+                    <summary>История и сравнение версий</summary>
+                    <div class="ref-row">
+                        <select id="styleVersions" aria-label="Версия для просмотра"></select>
+                        <button type="button" class="button secondary" id="styleRestore">Восстановить в черновик</button>
+                        <button type="button" class="button secondary" id="styleFork">Создать стиль из версии</button>
+                        <button type="button" class="button secondary" id="styleTest">Проверить в тестовой композиции</button>
+                    </div>
+                    <div id="styleDiff" class="style-diff"></div>
+                </details>
+                <label>Комментарий к новой версии<input id="styleVersionNote" maxlength="240"></label>
+                <div class="ref-row">
+                    <button type="button" class="button secondary" id="styleSave">Сохранить черновик</button>
+                    <button type="button" class="button primary" id="stylePublish">Утвердить новую версию</button>
+                    <button type="button" class="button secondary" id="styleClear">Сбросить черновик</button>
+                </div>
+            </fieldset>
+            <div id="styleTestBox" hidden>
+                <p class="hint">Тестовая композиция создаётся отдельно в открытом проекте. Для своих проверок откройте тестовый AEP.</p>
+                <label>Задача для теста<textarea id="styleTestTask" rows="2" maxlength="1500" placeholder="Например, покажите, как 32 заявки превратились в 18 заказов"></textarea></label>
+                <button type="button" class="button secondary" id="styleTestStart">Открыть тестовую композицию</button>
+                <p id="styleTestStatus" class="status" role="status" hidden></p>
+                <div id="styleTestCard"></div>
+            </div>
+        </section>
+        <section id="refLearning" class="panel-block ref-learning" aria-labelledby="refTitle">
+            <div class="section-heading">
+                <h2 id="refTitle" tabindex="-1">Обучение по видеореференсам</h2>
+                <span id="refApprovedCount" class="hint"></span>
+                <button id="editToStyle" type="button" class="button secondary compact-button" hidden>К стилю</button>
+            </div>
+            <div id="refDrop" class="ref-drop">
+                <div>
+                    <strong id="refName">Перетащите видео сюда</strong>
+                    <p class="hint" id="refMeta">Выберите фрагмент для разбора в Codex.</p>
+                </div>
+                <button id="refBrowse" class="button secondary" type="button">Выбрать видео</button>
+            </div>
+            <fieldset id="refEditor" hidden>
+                <div class="ref-workspace">
+                    <div class="ref-player">
+                        <video id="refVideo" preload="metadata" playsinline aria-label="Оригинал"></video>
+                        <div class="ref-row ref-transport">
+                            <button id="refPrev" type="button" class="button secondary compact-button" aria-label="Предыдущий кадр" title="На кадр назад">−1</button>
+                            <button id="refPlay" type="button" class="button secondary compact-button">Смотреть</button>
+                            <button id="refNext" type="button" class="button secondary compact-button" aria-label="Следующий кадр" title="На кадр вперёд">+1</button>
+                            <button id="refFull" type="button" class="button secondary compact-button" title="Открыть текущий исходный кадр в масштабе 100%">Кадр 1:1</button>
+                        </div>
+                        <div class="ref-time"><span id="refTime"></span><span id="refPosition"></span></div>
+                        <div class="ref-strip" id="refStrip">
+                            <div id="refThumbs" aria-hidden="true"></div>
+                            <div id="refSelection" aria-hidden="true"></div>
+                            <button type="button" class="ref-grip" id="refLeftGrip" role="slider" aria-label="Начало выделения" title="Потяните за начало или нажмите стрелки"></button>
+                            <button type="button" class="ref-grip" id="refRightGrip" role="slider" aria-label="Конец выделения" title="Потяните за конец или нажмите стрелки"></button>
+                            <input id="refSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Кадр видео">
+                        </div>
+                        <div class="ref-range-caption">
+                            <span><b>Синие края</b> — границы разбора. <em>Оранжевая линия</em> — просмотр.</span>
+                            <button type="button" class="button secondary compact-button" id="refResetRange">Весь ролик</button>
+                        </div>
+                    </div>
+                    <div class="ref-options">
+                        <div class="ref-bounds">
+                            <div>
+                                <label for="refStart">Первый кадр</label>
+                                <div class="ref-number">
+                                    <input id="refStart" type="number" min="1" step="1">
+                                    <button id="refMarkStart" type="button" class="button secondary compact-button" title="Начать с текущего кадра">Отсюда</button>
+                                </div>
+                                <span id="refStartTime" class="hint"></span>
+                            </div>
+                            <div>
+                                <label for="refEnd">Последний кадр</label>
+                                <div class="ref-number">
+                                    <input id="refEnd" type="number" min="1" step="1">
+                                    <button id="refMarkEnd" type="button" class="button secondary compact-button" title="Закончить текущим кадром">Досюда</button>
+                                </div>
+                                <span id="refEndTime" class="hint"></span>
+                            </div>
+                        </div>
+                        <div class="ref-row">
+                            <label class="ref-check"><input id="refLoop" type="checkbox">Повтор фрагмента</label>
+                            <label class="ref-check" title="Измеряет все выбранные кадры. Для Codex оставляет начало и конец одинаковых участков."><input id="refEconomy" type="checkbox">Пропускать повторы для Codex</label>
+                            <label id="refNativeOption" class="ref-check" hidden><input id="refNativeRate" type="checkbox">Исходная частота</label>
+                        </div>
+                        <label for="refMode">Что изучить</label>
+                        <select id="refMode">
+                            <option value="full">Полный анализ</option>
+                            <option value="style">Визуальный стиль</option>
+                            <option value="motion">Движение и анимация</option>
+                            <option value="idea">Идея и способ визуализации</option>
+                            <option value="element">Отдельный элемент</option>
+                        </select>
+                        <label for="refFocus">На что обратить внимание</label>
+                        <textarea id="refFocus" rows="2" maxlength="1500" placeholder="Например, как цифры собираются в диаграмму"></textarea>
+                        <p id="refEstimate" class="hint"></p>
+                        <p id="refCheckpoint" class="hint" role="status" hidden></p>
+                        <p class="hint">Codex получит уменьшенные кадры фрагмента и распознанные слова, если есть речь.</p>
+                        <button id="refAnalyze" type="button" class="button primary">Анализировать фрагмент</button>
+                    </div>
+                </div>
+            </fieldset>
+            <div id="refStyleBox" hidden>
+                <h3 id="refStyleTitle"></h3>
+                <p class="hint">Выберите участок синей рамкой и добавьте его в очередь. Для нескольких участков одного видео исключите лишние кадры и добавьте оставшееся.</p>
+                <div class="ref-row">
+                    <button type="button" class="button secondary" id="refStyleOnly">В очередь только выделенное</button>
+                    <button type="button" class="button secondary" id="refStyleExclude">Исключить выделенное</button>
+                    <button type="button" class="button secondary" id="refStyleQueue">Добавить видео в очередь</button>
+                    <button type="button" class="button primary" id="refStyleTrain">Разобрать очередь</button>
+                    <button type="button" class="button secondary" id="refStyleClose">Закрыть очередь</button>
+                </div>
+                <div id="refStyleRanges"></div>
+                <div id="refStyleItems"></div>
+            </div>
+            <div class="ref-row ref-progress" id="refProgressBox" hidden>
+                <progress id="refProgress" max="1" aria-label="Прогресс обучения"></progress>
+                <button id="refStop" type="button" class="button secondary compact-button">Остановить</button>
+            </div>
+            <p id="refStatus" class="status info" role="status" aria-live="polite" hidden></p>
+            <div class="ref-row ref-library">
+                <select id="refHistory" aria-label="Сохранённые разборы"><option value="">Сохранённые разборы</option></select>
+                <button id="refImport" class="button secondary compact-button" type="button">Импорт знаний</button>
+                <button id="refExport" class="button secondary compact-button" type="button">Экспорт знаний</button>
+            </div>
+            <fieldset id="refResult" hidden>
+                <div class="ref-row">
+                    <strong id="refResultTitle"></strong>
+                    <button id="refRestore" type="button" class="button secondary compact-button">Открыть фрагмент</button>
+                </div>
+                <p id="refCoverage" class="hint"></p>
+                <div id="refReports"></div>
+                <details id="refMeasurements" class="compact-details">
+                    <summary>Измерения и графики движения</summary>
+                    <div id="refMetrics"></div>
+                </details>
+                <button id="refReconstruct" type="button" class="button secondary">Воссоздать в отдельной композиции AE</button>
+                <div id="refCompare" hidden>
+                    <div class="ref-pair">
+                        <figure><figcaption>Оригинал</figcaption><img id="refOriginal" alt="Исходный кадр"></figure>
+                        <figure><figcaption>Реконструкция AE</figcaption><img id="refRendered" alt="Соответствующий кадр AE"></figure>
+                    </div>
+                    <input id="refCompareSeek" type="range" min="0" step="1" aria-label="Момент для сравнения">
+                    <p class="hint" id="refCompareTime"></p>
+                    <p id="refDifferences"></p>
+                    <div id="refRefinement" hidden>
+                        <p id="refSuggestedEdit"></p>
+                        <button id="refRefine" type="button" class="button secondary">Уточнить один раз в новой композиции</button>
+                        <p class="hint">Предыдущая композиция останется в проекте.</p>
+                    </div>
+                </div>
+                <h3>Приёмы для будущих анимаций</h3>
+                <div id="refPrinciples"></div>
+                <label for="refNotes">Личные замечания · остаются на этом компьютере</label>
+                <textarea id="refNotes" rows="2" maxlength="4000"></textarea>
+                <div class="ref-row ref-decisions">
+                    <button type="button" class="button primary" id="refApprove">Утвердить выбранное</button>
+                    <button type="button" class="button secondary" id="refDraft">Сохранить черновик</button>
+                    <button type="button" class="button secondary" id="refReject">Отклонить</button>
+                </div>
+            </fieldset>
+            <dialog id="refImageDialog" aria-label="Исходный кадр в полном разрешении">
+                <div class="ref-row"><strong id="refImageTitle"></strong><button id="refCloseImage" class="button secondary compact-button" type="button">Закрыть</button></div>
+                <div class="ref-scroll"><img id="refImage" alt="Исходный кадр в масштабе один к одному"></div>
+            </dialog>
+        </section>
+        </div>
         <section class="panel-block speech-speed" aria-labelledby="speechSpeedTitle">
             <div class="section-heading">
                 <h2 id="speechSpeedTitle"><span class="step-number">1</span> Скорость речи</h2>
+            </div>
+            <div id="fullLayerSlot">
+                <div id="speechLayerChooser">
+                    <label id="speechPickPrompt" for="speechPick" role="status">Проверяю слои с речью…</label>
+                    <select class="input" id="speechPick" hidden></select>
+                </div>
             </div>
             <div class="speech-speed-controls">
                 <label for="speechSpeedRate">Скорость от исходной (×)</label>
                 <input id="speechSpeedRate" type="number" min="1" max="2" step="0.01" value="1.15" inputmode="decimal">
                 <button class="button secondary" id="speechSpeedPreview" type="button">Подготовить прослушивание</button>
             </div>
+            <div id="fullAudioSlot"></div>
             <audio id="speechSpeedAudio" controls controlslist="nodownload noplaybackrate" preload="metadata" aria-label="Предпросмотр ускоренной речи" hidden></audio>
             <button class="button primary" id="speechSpeedApply" type="button" disabled>Применить в AE</button>
             <button class="button secondary" id="speechSpeedUndo" type="button" disabled>Отменить ускорение</button>
-            <p id="speechSpeedStatus" class="hint" role="status" aria-live="polite">Выделите один видеослой с речью в сохранённом проекте AE.</p>
+            <p id="speechSpeedStatus" class="hint" role="status" aria-live="polite">Прослушайте скорость перед применением. Для синхронизации нужен сохранённый проект.</p>
         </section>
 
         <section class="panel-block speech" aria-labelledby="speechTitle">
@@ -105,7 +429,7 @@
                 <span class="section-kicker">ЛОКАЛЬНАЯ СИНХРОНИЗАЦИЯ</span>
             </div>
             <div id="speechExactPanel">
-                <p class="hint speech-intro">Выделите видеослой с речью на таймлайне After Effects.</p>
+                <p class="hint speech-intro">Источник речи указан в разделе «Скорость речи».</p>
                 <div class="speech-storage-actions">
                     <button id="speechLoadButton" class="button secondary" type="button">Загрузить синхронизацию из JSON</button>
                     <button id="speechDeleteButton" class="button secondary" type="button" disabled>Удалить синхронизацию</button>
@@ -117,7 +441,7 @@
                     <div class="speech-source-line"><span>Выбранный слой</span><strong id="speechLayerName">Нет выбранного слоя</strong></div>
                     <div class="speech-source-line"><span>Исходное видео</span><span id="speechSourceName">—</span></div>
                 </div>
-                <p id="speechSelectionNote" class="hint speech-selection-note" role="status" aria-live="polite">Выделите один видеослой с речью в композиции After Effects.</p>
+                <p id="speechSelectionNote" class="hint speech-selection-note" role="status" aria-live="polite">Проверяю источник речи…</p>
                 <div class="speech-recognition">
                     <div class="speech-recognition-language">
                         <label for="speechRecognitionLanguage">Язык речи</label>
@@ -283,6 +607,7 @@
                 <div><span>Синхронизация</span><strong id="brollAlignmentState">Не проверена</strong></div>
                 <div><span>Magnific</span><strong id="brollStockMode">Не проверен</strong></div>
             </div>
+            <p class="hint" id="editPlan"></p>
             <div class="broll-settings">
                 <label>Плотность B-roll
                     <select id="brollFrequency">
@@ -309,8 +634,8 @@
             <p class="hint">Проценты — ориентиры. План может оставить интервал открытым, если подходящего видеоряда нет.</p>
             <details class="broll-model-settings compact-details">
                 <summary>Дополнительные настройки Codex</summary>
-                <label for="codexModel">Модель Codex (необязательно)</label>
-                <input id="codexModel" type="text" maxlength="100" spellcheck="false" placeholder="По умолчанию из Codex CLI">
+                <label for="codexModel">Модель плана и подбора материалов</label>
+                <input id="codexModel" type="text" maxlength="100" spellcheck="false" placeholder="GPT-6.3 Astra">
                 <label for="codexEffort">Уровень усилия (необязательно)</label>
                 <select id="codexEffort">
                     <option value="">По умолчанию из Codex CLI</option>
@@ -320,9 +645,10 @@
                     <option value="xhigh">Очень высокий</option>
                     <option value="max">Максимальный</option>
                 </select>
-                <p class="hint">Пустые поля используют настройки установленного Codex CLI.</p>
+                <p class="hint">По умолчанию — GPT-6.3 Astra. Для анализа референсов и Motion Graphics всегда используется Astra. Другая модель в этом поле действует только на план и подбор материалов.</p>
             </details>
             <div class="broll-range-tabs" role="group" aria-label="Часть ролика для монтажного плана">
+                <button id="brollFullButton" class="button secondary" type="button" aria-pressed="false">Весь ролик</button>
                 <button id="brollFirstHalfButton" class="button secondary" type="button" aria-pressed="true">Первая половина</button>
                 <button id="brollSecondHalfButton" class="button secondary" type="button" aria-pressed="false">Вторая половина</button>
             </div>
@@ -358,216 +684,34 @@
             <p class="hint">После подтверждения подготовленные материалы будут по очереди вставлены в After Effects; недостающие видео сначала скачаются. Каждый слой проверяется перед переходом к следующему. Фотографии вставляются без анимации.</p>
             <button id="brollCloseGapsButton" class="button secondary speech-main-action" type="button" disabled>Сомкнуть короткие разрывы (0)</button>
             <p class="hint">Продлевает уже вставленный B-roll до начала следующего на 1–3 кадра. Речь и её синхронизация не меняются; действие доступно для Undo в AE.</p>
+            <div id="fullFinishSlot">
+                <div id="lessonPanel">
+                    <button class="button secondary" id="lessonSave" type="button">Монтаж готов · обучить Codex</button>
+                    <p class="hint">Один запрос по вставкам клиента из этой композиции. Выводы сохранятся для следующих роликов.</p>
+                    <div id="lessonResult" role="status"></div>
+                    <button class="button secondary" id="lessonRemove" hidden type="button">Забыть этот пример</button>
+                </div>
+            </div>
             <p id="brollUsage" class="hint" hidden></p>
         </section>
 
-        <section id="clientStyles" class="panel-block ref-learning" aria-labelledby="styleTitle">
-            <div class="section-heading"><h2 id="styleTitle" tabindex="-1">Клиентские стили Motion Graphics</h2></div>
-            <div class="ref-row">
-                <label class="style-wide">Стиль<select id="styleCatalog" aria-label="Клиентский стиль"></select></label>
-                <button type="button" class="button secondary" id="styleNew">Новый стиль</button>
-                <button type="button" class="button secondary" id="styleImport">Импорт</button>
-                <button type="button" class="button secondary" id="styleExport">Экспорт стилей</button>
-            </div>
-            <p id="styleStatus" class="status info" role="status" aria-live="polite" hidden></p>
-            <fieldset id="styleEditor" hidden>
-                <div class="style-form">
-                    <label>Название<input id="styleName" maxlength="100"></label>
-                    <label>Клиенты через запятую<input id="styleClients" maxlength="900" placeholder="Например, Алла, Елена"></label>
-                </div>
-                <label>Описание<textarea id="styleDescription" rows="2" maxlength="600"></textarea></label>
-                <div class="ref-row">
-                    <button type="button" class="button secondary" id="styleTrain">Добавить ролики</button>
-                    <button type="button" class="button secondary" id="styleDuplicate">Дублировать</button>
-                    <button type="button" class="button secondary" id="styleArchive">В архив</button>
-                    <button type="button" class="button secondary" id="styleRemove" hidden>Удалить из списка</button>
-                </div>
-                <details id="styleProposals" class="compact-details" hidden>
-                    <summary id="styleProposalTitle"></summary>
-                    <div id="styleProposalList"></div>
-                    <div class="ref-row">
-                        <button type="button" class="button secondary" id="styleAutoAccept">Принять бесспорные</button>
-                        <button type="button" class="button primary" id="styleResolve">Применить решения</button>
-                    </div>
-                </details>
-                <details class="compact-details" id="styleRuleEditor">
-                    <summary id="styleRuleTitle">Правила черновика</summary>
-                    <div id="styleRules"></div>
-                    <button type="button" class="button secondary" id="styleAddRule">Добавить правило</button>
-                </details>
-                <details class="compact-details">
-                    <summary>Видеореференсы и сцены</summary>
-                    <div id="styleSources"></div>
-                </details>
-                <details class="compact-details">
-                    <summary>История и сравнение версий</summary>
-                    <div class="ref-row">
-                        <select id="styleVersions" aria-label="Версия для просмотра"></select>
-                        <button type="button" class="button secondary" id="styleRestore">Восстановить в черновик</button>
-                        <button type="button" class="button secondary" id="styleFork">Создать стиль из версии</button>
-                        <button type="button" class="button secondary" id="styleTest">Проверить в тестовой композиции</button>
-                    </div>
-                    <div id="styleDiff" class="style-diff"></div>
-                </details>
-                <label>Комментарий к новой версии<input id="styleVersionNote" maxlength="240"></label>
-                <div class="ref-row">
-                    <button type="button" class="button secondary" id="styleSave">Сохранить черновик</button>
-                    <button type="button" class="button primary" id="stylePublish">Утвердить новую версию</button>
-                    <button type="button" class="button secondary" id="styleClear">Сбросить черновик</button>
-                </div>
-            </fieldset>
-            <div id="styleTestBox" hidden>
-                <p class="hint">Тестовая композиция создаётся отдельно в открытом проекте. Для своих проверок откройте тестовый AEP.</p>
-                <label>Задача для теста<textarea id="styleTestTask" rows="2" maxlength="1500" placeholder="Например, покажите, как 32 заявки превратились в 18 заказов"></textarea></label>
-                <button type="button" class="button secondary" id="styleTestStart">Открыть тестовую композицию</button>
-                <p id="styleTestStatus" class="status" role="status" hidden></p>
-                <div id="styleTestCard"></div>
-            </div>
-        </section>
-        <section id="refLearning" class="panel-block ref-learning" aria-labelledby="refTitle">
-            <div class="section-heading">
-                <h2 id="refTitle" tabindex="-1">Обучение по видеореференсам</h2>
-                <span id="refApprovedCount" class="hint"></span>
-                <a href="#styleTitle" class="button secondary compact-button">Стили клиентов</a>
-            </div>
-            <div id="refDrop" class="ref-drop">
-                <div>
-                    <strong id="refName">Перетащите видео сюда</strong>
-                    <p class="hint" id="refMeta">Выберите фрагмент для разбора в Codex.</p>
-                </div>
-                <button id="refBrowse" class="button secondary" type="button">Выбрать видео</button>
-            </div>
-            <fieldset id="refEditor" hidden>
-                <div class="ref-workspace">
-                    <div class="ref-player">
-                        <video id="refVideo" preload="metadata" playsinline aria-label="Оригинал"></video>
-                        <div class="ref-row ref-transport">
-                            <button id="refPrev" type="button" class="button secondary compact-button" aria-label="Предыдущий кадр" title="На кадр назад">−1</button>
-                            <button id="refPlay" type="button" class="button secondary compact-button">Смотреть</button>
-                            <button id="refNext" type="button" class="button secondary compact-button" aria-label="Следующий кадр" title="На кадр вперёд">+1</button>
-                            <button id="refFull" type="button" class="button secondary compact-button" title="Открыть текущий исходный кадр в масштабе 100%">Кадр 1:1</button>
-                        </div>
-                        <div class="ref-time"><span id="refTime"></span><span id="refPosition"></span></div>
-                        <div class="ref-strip">
-                            <div id="refThumbs" aria-hidden="true"></div>
-                            <div id="refSelection"></div>
-                            <input id="refSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Кадр видео">
-                        </div>
-                    </div>
-                    <div class="ref-options">
-                        <div class="ref-bounds">
-                            <div>
-                                <label for="refStart">Первый кадр</label>
-                                <div class="ref-number">
-                                    <input id="refStart" type="number" min="1" step="1">
-                                    <button id="refMarkStart" type="button" class="button secondary compact-button" title="Начать с текущего кадра">Отсюда</button>
-                                </div>
-                                <span id="refStartTime" class="hint"></span>
-                            </div>
-                            <div>
-                                <label for="refEnd">Последний кадр</label>
-                                <div class="ref-number">
-                                    <input id="refEnd" type="number" min="1" step="1">
-                                    <button id="refMarkEnd" type="button" class="button secondary compact-button" title="Закончить текущим кадром">Досюда</button>
-                                </div>
-                                <span id="refEndTime" class="hint"></span>
-                            </div>
-                        </div>
-                        <div class="ref-row">
-                            <label class="ref-check"><input id="refLoop" type="checkbox">Повтор фрагмента</label>
-                            <label id="refNativeOption" class="ref-check" hidden><input id="refNativeRate" type="checkbox">Исходная частота</label>
-                        </div>
-                        <label for="refMode">Что изучить</label>
-                        <select id="refMode">
-                            <option value="full">Полный анализ</option>
-                            <option value="style">Визуальный стиль</option>
-                            <option value="motion">Движение и анимация</option>
-                            <option value="idea">Идея и способ визуализации</option>
-                            <option value="element">Отдельный элемент</option>
-                        </select>
-                        <label for="refFocus">На что обратить внимание</label>
-                        <textarea id="refFocus" rows="2" maxlength="1500" placeholder="Например, как цифры собираются в диаграмму"></textarea>
-                        <p id="refEstimate" class="hint"></p>
-                        <p class="hint">Codex получит уменьшенные кадры фрагмента и распознанные слова, если есть речь.</p>
-                        <button id="refAnalyze" type="button" class="button primary">Анализировать фрагмент</button>
-                    </div>
-                </div>
-            </fieldset>
-            <div id="refStyleBox" hidden>
-                <h3 id="refStyleTitle"></h3>
-                <p class="hint">В стиль входит весь ролик. Чтобы исключить участок, отметьте его начало и конец на плеере.</p>
-                <div class="ref-row">
-                    <button type="button" class="button secondary" id="refStyleExclude">Исключить выделенное</button>
-                    <button type="button" class="button secondary" id="refStyleQueue">Добавить видео в очередь</button>
-                    <button type="button" class="button primary" id="refStyleTrain">Разобрать очередь</button>
-                    <button type="button" class="button secondary" id="refStyleClose">Закрыть очередь</button>
-                </div>
-                <div id="refStyleRanges"></div>
-                <div id="refStyleItems"></div>
-            </div>
-            <div class="ref-row ref-progress" id="refProgressBox" hidden>
-                <progress id="refProgress" max="1" aria-label="Прогресс обучения"></progress>
-                <button id="refStop" type="button" class="button secondary compact-button">Остановить</button>
-            </div>
-            <p id="refStatus" class="status info" role="status" aria-live="polite" hidden></p>
-            <div class="ref-row ref-library">
-                <select id="refHistory" aria-label="Сохранённые разборы"><option value="">Сохранённые разборы</option></select>
-                <button id="refImport" class="button secondary compact-button" type="button">Импорт знаний</button>
-                <button id="refExport" class="button secondary compact-button" type="button">Экспорт знаний</button>
-            </div>
-            <fieldset id="refResult" hidden>
-                <div class="ref-row">
-                    <strong id="refResultTitle"></strong>
-                    <button id="refRestore" type="button" class="button secondary compact-button">Открыть фрагмент</button>
-                </div>
-                <p id="refCoverage" class="hint"></p>
-                <div id="refReports"></div>
-                <details id="refMeasurements" class="compact-details">
-                    <summary>Измерения и графики движения</summary>
-                    <div id="refMetrics"></div>
-                </details>
-                <button id="refReconstruct" type="button" class="button secondary">Воссоздать в отдельной композиции AE</button>
-                <div id="refCompare" hidden>
-                    <div class="ref-pair">
-                        <figure><figcaption>Оригинал</figcaption><img id="refOriginal" alt="Исходный кадр"></figure>
-                        <figure><figcaption>Реконструкция AE</figcaption><img id="refRendered" alt="Соответствующий кадр AE"></figure>
-                    </div>
-                    <input id="refCompareSeek" type="range" min="0" step="1" aria-label="Момент для сравнения">
-                    <p class="hint" id="refCompareTime"></p>
-                    <p id="refDifferences"></p>
-                    <div id="refRefinement" hidden>
-                        <p id="refSuggestedEdit"></p>
-                        <button id="refRefine" type="button" class="button secondary">Уточнить один раз в новой композиции</button>
-                        <p class="hint">Предыдущая композиция останется в проекте.</p>
-                    </div>
-                </div>
-                <h3>Приёмы для будущих анимаций</h3>
-                <div id="refPrinciples"></div>
-                <label for="refNotes">Личные замечания · остаются на этом компьютере</label>
-                <textarea id="refNotes" rows="2" maxlength="4000"></textarea>
-                <div class="ref-row ref-decisions">
-                    <button type="button" class="button primary" id="refApprove">Утвердить выбранное</button>
-                    <button type="button" class="button secondary" id="refDraft">Сохранить черновик</button>
-                    <button type="button" class="button secondary" id="refReject">Отклонить</button>
-                </div>
-            </fieldset>
-            <dialog id="refImageDialog" aria-label="Исходный кадр в полном разрешении">
-                <div class="ref-row"><strong id="refImageTitle"></strong><button id="refCloseImage" class="button secondary compact-button" type="button">Закрыть</button></div>
-                <div class="ref-scroll"><img id="refImage" alt="Исходный кадр в масштабе один к одному"></div>
-            </dialog>
-        </section>
         <template id="brollMotionTemplate">
             <div class="motion">
+                <p data-motion="layout" class="hint" hidden></p>
                 <p data-motion="active" class="hint" hidden></p>
                 <textarea data-motion="prompt" aria-label="Текст идеи анимации" rows="4" maxlength="2000" placeholder="Опишите идею или попросите Codex предложить вариант"></textarea>
-                <div class="style-form motion-style-select">
+                <details class="compact-details">
+                    <summary data-motion="styleSummary">Стиль проекта</summary>
+                    <button type="button" class="button secondary compact-button" data-motion="styleReset">Как в проекте</button>
+                    <div class="style-form motion-style-select">
                     <label>Клиент<select data-motion="styleClient" aria-label="Клиент для стиля"></select></label>
                     <label>Стиль и версия<select data-motion="styleVersion" aria-label="Стиль и версия"></select></label>
-                </div>
+                    </div>
+                </details>
                 <label class="motion-check-mode">Самопроверка
                     <select data-motion="checkMode" aria-label="Режим самопроверки">
                         <option value="fast" selected>Быстрая</option>
-                        <option value="extended">Расширенная</option>
+                        <option value="extended">Расширенная · независимая проверка</option>
                         <option value="off">Только техническая</option>
                     </select>
                 </label>
@@ -590,6 +734,7 @@
     <script src="./js/cep-bridge.js"></script>
     <script src="./js/panel.js"></script>
     <script src="./js/launcher.js"></script>
+    <script src="./js/speech-layer.js"></script>
     <script src="./js/speech.js"></script>
     <script src="./js/speech-speed.js"></script>
     <script src="./js/dialog.js"></script>
@@ -599,5 +744,7 @@
     <script src="./js/motion.js"></script>
     <script src="./js/reference-learning.js"></script>
     <script src="./js/client-styles.js"></script>
+    <script src="./js/editing-profile.js"></script>
+    <script src="./js/auto-studio.js"></script>
 </body>
 </html>

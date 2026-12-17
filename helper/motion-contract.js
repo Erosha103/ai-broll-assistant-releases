@@ -1,5 +1,6 @@
 "use strict";
 
+const {hydrate}=require("./motion-fit");
 class MotionError extends Error {
   constructor(code, message, status = 422) { super(message); Object.assign(this, { code, status }); }
 }
@@ -14,7 +15,7 @@ const id = { ...string(1, 48), pattern: "^[A-Za-z][A-Za-z0-9_-]{0,47}$" };
 const coordinate = number(-32000, 32000), vector = array(coordinate, 2, 2);
 const rgb = array(number(0, 1), 3, 3);
 const kinds = enumeration("rect", "ellipse", "path", "text", "null");
-const key = value => array(object({ time: number(0, 3600), value, ease: enumeration("smooth", "linear", "hold") }), 1, 48);
+const key = value => array(object({ time: number(0, 3600), value, ease: enumeration("smooth", "linear", "hold", "flow", "arrive", "depart") }), 1, 48);
 const points = array(vector, 2, 100);
 const prop = (names, v) => object({ p: enumeration(...names), v });
 const attributes = [
@@ -27,6 +28,7 @@ const attributes = [
   prop(["counter"], object({ from: number(-1e9, 1e9), to: number(-1e9, 1e9), start: number(0, 3600), end: number(0, 3600),
     decimals: { type: "integer", minimum: 0, maximum: 6 }, prefix: string(0, 48), suffix: string(0, 48) })),
   prop(["effects"], array(object({ type: enumeration("blur", "shadow"), amount: number(0, 250) }), 0, 4)),
+  prop(["shadow"], object({color:rgb,opacity:number(0,100),direction:number(-360,360),distance:number(0,500),softness:number(0,250)})),
   prop(["mask"], object({ points: array(vector, 3, 100), closed: bool }))
 ];
 const createProps = array({ anyOf: attributes }, 0, 32);
@@ -63,12 +65,24 @@ function unpack(layer, duration) {
     if (p.startsWith("keys.")) {
       if (v.some((k, i) => k.time > duration || (i > 0 && k.time <= v[i - 1].time))) invalid("время ключей " + layer.id + "/" + p);
       if (!result.keys) result.keys = {};
-      result.keys[p.substring(5)] = v;
+      if(v.some(k=>k.ease==="flow") && (v.length<2 || v.some(k=>k.ease!=="flow")))invalid("flow требует минимум два согласованных ключа");
+      try {
+        result.keys[p.substring(5)] = hydrate(v,p==="keys.position").map(k=>{
+          if(k.ease!=="arrive" && k.ease!=="depart")return k;
+          return {...k,ease:"smooth",curve:{speed:[0],influence:k.ease==="arrive"?76:24}};
+        });
+      } catch {invalid("слишком высокая скорость "+layer.id);}
     } else {
       if (p === "counter" && v && (v.end <= v.start || v.end > duration)) invalid("время счётчика " + layer.id);
       if (p === "mask" && v && !v.closed) invalid("маска должна быть замкнута: " + layer.id);
       result[p] = v;
     }
+  }
+  if(result.shadow){
+    if(result.effects?.some(e=>e.type==="shadow")||result.effects?.length>=4)invalid("повтор или превышение лимита теней");
+    const {softness,...params}=result.shadow;
+    result.effects=[...(result.effects||[]),{type:"shadow",amount:softness,...params}];
+    delete result.shadow;
   }
   return result;
 }

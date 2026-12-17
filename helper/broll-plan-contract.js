@@ -119,7 +119,7 @@ function buildPlanningContext({ aeContext, alignment, settings, jobId, firstHalf
     previousEnd = segment.endSeconds;
   }
   const existingVisualIntervals = snapshot.layers
-    .filter(layer => layer.id !== selected.id && layer.hasVideo && layer.enabled &&
+    .filter(layer => layer.id !== selected.id && !layer.managedCaption && layer.hasVideo && layer.enabled &&
       finite(layer.inPoint) && finite(layer.outPoint))
     .map(layer => ({
       index: layer.index,

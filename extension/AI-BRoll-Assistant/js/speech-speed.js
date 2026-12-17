@@ -64,7 +64,7 @@
             var selected = await context();
             status("Готовим звук для «" + selected.layer.name + "»…", "loading");
             result = await request("prepare", "POST", {
-                composition: selected.composition, layer: selected.layer, rate: rate
+                composition: selected.composition, layer: selected.layer, rate: rate, fitSpeech:selected.canFitSpeech===true
             }, 21 * 60 * 1000);
             var current = await context();
             if (selected.speedStamp !== current.speedStamp) {
@@ -86,7 +86,56 @@
         }
     }
 
-    async function apply() {
+    async function readyTake(rate,selected,check) {
+        if(!take || take.stamp!==selected.speedStamp || take.rate!==rate || take.expires<=Date.now()){
+            el("Rate").value=String(rate);
+            await prepare();
+        }
+        check();
+        if(!take)throw Error(el("Status").textContent);
+        if(take.stamp!==selected.speedStamp || take.rate!==rate)throw Error("Изменился слой или скорость. Повторите прослушивание.");
+    }
+    window.AIBrollSpeedPreview={
+        listen:async function(rate,check){
+            if(busy)throw Error("Идёт подготовка звука.");
+            var selected=await context();
+            check();
+            await readyTake(rate,selected,check);
+            var audio=el("Audio");
+            audio.currentTime=0;
+            try{await audio.play();return true;}catch(_){return false;}
+        },
+        clear:function(){
+            closePreview();
+            if(!busy){undoTarget=null;updateControls();status("Подготовьте прослушивание для выбранного слоя.");}
+        },
+        pause:function(){el("Audio").pause();},
+        busy:function(){return busy;}
+    };
+    window.AIBrollAutoSpeed = async function (rate, target, check) {
+        if (busy) throw Error("Идёт подготовка звука.");
+        var selected = await AIBrollCEP.getSpeechSpeedContext();
+        target(selected);
+        if (selected.layer.alignedAudioPath) return;
+        if (rate === 1) {
+            if (selected.canFitSpeech) {
+                check();
+                target(await AIBrollCEP.fitAutoSpeech(selected.speedStamp));
+            } else if (selected.layer.outPoint > selected.composition.durationSeconds + 0.0001) {
+                throw Error("Конец слоя с речью за границей композиции. Увеличьте её длительность до синхронизации.");
+            }
+            return;
+        }
+        if (selected.speedBlocked) throw Error(selected.speedBlocked);
+        await readyTake(rate,selected,check);
+        if (!await apply(check)) throw Error(el("Status").textContent);
+        check();
+        var after=await AIBrollCEP.getSpeechSpeedContext();
+        target(after);
+        if(after.canFitSpeech)target(await AIBrollCEP.fitAutoSpeech(after.speedStamp));
+    };
+
+    async function apply(check) {
         if (busy || !take) { return; }
         if (!AIBrollSpeech.beginTimelineChange()) {
             status("Дождитесь окончания операции с речью, затем повторите применение.", "warning");
@@ -104,6 +153,7 @@
                 throw new Error("Выбор или тайминг слоя изменился. Подготовьте прослушивание заново.");
             }
             var asset = await request("publish", "POST", { id: selectedTake.id }, 120000);
+            if (typeof check === "function") check();
             applied = await AIBrollCEP.applySpeechSpeed(selectedTake.stamp, {
                 id: selectedTake.id, rate: selectedTake.rate, duration: asset.duration, path: asset.path
             });
@@ -118,6 +168,7 @@
             AIBrollSpeech.endTimelineChange(applied);
             void checkPreview();
         }
+        return applied;
     }
 
     async function undo() {

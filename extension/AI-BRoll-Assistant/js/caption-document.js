@@ -7,7 +7,7 @@
     };
     var allaAccentFont="Montserrat-SemiBold", allaAccentScale=.96, allaLeading=1.04;
     function referenceStyle(name) { return Object.prototype.hasOwnProperty.call(referenceStyles,name) ? referenceStyles[name] : null; }
-    var forward=new Set(("а без бы в во да для до за и из из-за или к ко ли либо на над не ни но о об обо от по под при про с со у через что чтоб чтобы это " +
+    var forward=new Set(("а без в во да для до за и из из-за или к ко либо на над не ни но о об обо от по под при про с со у через что чтоб чтобы это " +
         "a an and as at but by for from in into nor of on or the to with without").split(" "));
     var closing=/^[,.;:!?…%)\]»”]+$/;
     var clauseEnd=/[,;:][)\]»”"']*$/;
@@ -18,24 +18,81 @@
     function joinsNext(word) {
         return forward.has(word.toLowerCase().replace(/^[«“"'(\[]+/, "")) || /^[«“"(\[]+$/.test(word);
     }
-    function captionBoundary(left,right,previous) {
-        if(!right) return 0;
-        if(/[,;:–—][)\]»”"']*$/.test(left)) return -.8;
-        if(joinsNext(left) || /^(?:потому|так|для того)$/i.test(left) && /^чт/i.test(right)) return 6;
-        if(/^не$/i.test(previous || "") && /^(?:всегда|обязательно|только)$/i.test(left)) return .2;
-        if(/^(?:уже|ещ[её]|всегда|только|просто|именно|идеально|(?:один|одна|одно|два|две|три|четыре|пять)|\d+)$/i.test(left))
-            return 1.6;
-        if(/(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ому|ему|ых|их|ую|юю)$/i.test(left) &&
-                !/^(?:вместе|часто|очень)$/i.test(left)) return 3;
-        return 0;
+    function enumerator(text){
+        return /^(?:\d{1,2}[.)]|(?:one|two|three|four|five|six|seven|eight|nine|ten|первое|второе|третье|четв[её]ртое|пятое)[,:])$/i.test(text);
     }
-    function allaLines(text, limit, measure) {
-        limit=limit || referenceStyles.alla.ColumnWidth;
-        measure=measure || function(line) {
+    // Prefer an internal line break over making linked words disappear
+    // across adjacent cues. Negative costs reward clause boundaries.
+    function phraseCost(left,right,prev,next) {
+        if(!right)return 0;
+        if(closing.test(right) || /^[–—]$/.test(right))return 18;
+        if(enumerator(left))return 5;
+        if(sentenceEnd(left) || /[,;:–—][)\]»”"']*$/.test(left))return -1.85;
+        var a=left.toLowerCase().replace(/^[«“"'(\[]+/,""),b=right.toLowerCase().replace(/[,.!?;:…»”"')\]]+$/,"");
+        if(/^(?:according to|based on|because of|instead of|up to|out of|close deals|follow up|reaching out|per cent|как только|то есть|в том|том числе|за сч[её]т|друг друга|цвет стен|отдела продаж)$/i.test(a+" "+b))return 8;
+        if(/^(?:one|two|three|four|five|six|seven|eight|nine|ten|сто|десять|тысяча|шесть|семь|восемь|девять|сотни)$/i.test(a))return 5;
+        if(joinsNext(a) || /^(?:при|для|из-под|между|после|перед|около|вместо|среди|если|чтобы|который|эта|эти|мой|свой|ваш|наш|my|his|her|its|our|your|their|this|these|those|not|no|before|after|when|if|because|through|about|were|are|can|should|will|could|don't|doesn't|without)$/i.test(a))return 9;
+        if(/^(?:же|бы|ли|%|₽|кг|мл|км|см|рублей|рубля|тысяч|миллионов|тыс|млн|млрд)$/i.test(b))return 7;
+        if(/^(?:потому что|так как|для того|несмотря на|как будто|даже если|всё равно|все равно|так же|as well|such as|how to|look[s]? like|feel[s]? like|set up|find out|sign up|get started|sales team|y combinator)$/i.test(a+" "+b))return 9;
+        if(/^(?:\d[\d.,]*|[$€₽]\d+|миллион|миллиона|тысячи|first|second|third|last|new|next|same|every|each|more|most|very|really|too|идеально|очень|немного|почти|более|самый|самая|самое|самые|два|две|три|четыре|пять|один|одна)$/i.test(a))return 5;
+        if(/(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ому|ему|ых|их|ую|юю|ыми|ими|ный|ную|ным|ном|ной|ские|ских)$/i.test(a) &&
+            !/^(?:вместе|сегодня|далее|вообще|более|который|такой)$/i.test(a))return 4;
+        // A modifier and the following noun usually form one reading unit.
+        if(/^[a-z]{2,}(?:ing|ized|ful|ive|able|ous|ical|less)$/.test(a) &&
+            !/^(?:to|for|from|in|of|a|the|your|it|them|without|is|and|or)$/.test(b))return 3;
+        if(/^(?:и|а|но|чтобы|когда|если|который|которая|которые|and|but|when|before|after|because|while|without|if|until|who|where|under|above|over|при|без|пока)$/.test(b))return -.75;
+        if(/^(?:until|who|under|above|over|own|clear|too|пока|добавьте|добавить)$/.test(a))return 3;
+        if(/^(?:what|how|where|why|кто|как|что)$/.test(a) && next)return 2;
+        if(/^(?:is|was|means|это)$/.test(b))return -.5;
+        if(/^(?:is|was|means|можно|нужно|надо|может|будет|будут)$/.test(a))return 2.5;
+        if(/^не$/i.test(prev || "") && /^(?:всегда|обязательно|только)$/.test(a))return .2;
+        return /^(?:уже|ещ[её]|всегда|только|просто|именно|одно)$/.test(a) ? 1.6 : 0;
+    }
+    function linePlanner(words,limit,lines,measure) {
+        // Cache each physical line once. Search at most 22 timed words per cue.
+        var widths=[],ties=words.map(function(w,i){
+            return phraseCost(w.spoken || w.text,words[i+1]?.text,words[i-1]?.text,words[i+2]?.text);
+        });
+        function line(i,j){
+            var row=widths[i] || (widths[i]=[]);
+            if(!row[j-i]){
+                var s=(i===j?"":line(i,j-1).text+(closing.test(words[j].text)?"":" "))+words[j].text;
+                row[j-i]={text:s,width:measure(s)};
+            }
+            return row[j-i];
+        }
+        function layouts(i,end){
+            var layer=[{at:i,cost:0,text:""}],best=[];
+            for(var n=0;n<lines && layer.length;n++){
+                var further=[];
+                layer.forEach(function(part){
+                    var k=part.at;
+                    for(var j=k;j<end;j++){
+                        var l=line(k,j);
+                        if(j>k && l.width>limit)break;
+                        var cost=part.cost+(n ? .32+ties[k-1]*.45 : 0);
+                        var text=(n ? part.text+"\n" : "")+l.text;
+                        var slack=Math.max(0,1-l.width/limit);
+                        var score=cost+(n ? slack*slack*.85+(j===k && slack>.53 ? 1.45 : 0) : 0);
+                        if(!best[j-i] || best[j-i].score>score)best[j-i]={score:score,text:text};
+                        var carry=cost+slack*slack*.85+(j===k && slack>.53 ? 1.2 : 0);
+                        if(!further[j-i] || further[j-i].cost>carry)further[j-i]={at:j+1,cost:carry,text:text};
+                    }
+                });
+                layer=further;
+            }
+            return best;
+        }
+        return {layouts:layouts,ties:ties};
+    }
+    function defaultColumnMeasure(line) {
             return Array.from(line).reduce(function(width,ch){
                 return width+(/[\silI.,!:'’]/.test(ch) ? 1.15 : /[ЖШЩМЮФW]/i.test(ch) ? 4.1 : 2.9);
             },0);
-        };
+    }
+    function allaLines(text, limit, measure) {
+        limit=limit || referenceStyles.alla.ColumnWidth;
+        measure=measure || defaultColumnMeasure;
         var words=[], units=[], rows=[], match;
         var token=/\S+/g;
         while((match=token.exec(text))) {
@@ -265,8 +322,10 @@
                 return r.from.every(function (s,k) { return tokens[i+k] && tokens[i+k].text.toLowerCase() === s.toLowerCase(); });
             });
             if (rule) { i += rule.from.length - 1; last = tokens[i]; text = rule.to; }
+            // Hide punctuation only after retaining it for grammatical boundaries.
+            var spoken=text;
             if (clean) text = text.replace(/[.,!?;:…«»“”"]/g, "");
-            if (text) result.push({text:text, first:first.first, last:last.last, start:first.start, end:last.end});
+            if (text) result.push({text:text, spoken:spoken, first:first.first, last:last.last, start:first.start, end:last.end});
         }
         return result;
     }
@@ -332,6 +391,11 @@
             pushCue(id,text,a,b,spans);
         }
         function wrap(text, maxLines) {
+            var parts=text.trim().split(/\s+/).map(function(text){return {text:text};});
+            if(parts.length>1 && parts.length<=60){
+                var fit=linePlanner(parts,limit,maxLines||lines,function(s){return s.length;}).layouts(0,parts.length)[parts.length-1];
+                if(fit)return fit.text;
+            }
             var out = [""];
             text.split(/\s+/).forEach(function (w) {
                 var k = out.length - 1;
@@ -344,23 +408,19 @@
         function flushTimed() {
             if(!pending.length) return;
             var total=pending.length, costs=[], cuts=[];
+            var planner=linePlanner(pending,limit,lines,alla ? options.measure || defaultColumnMeasure : function(s){return s.length;});
             costs[total]=0;
             for(var i=total-1;i>=0;i--) {
-                var text="", best=Infinity;
+                var best=Infinity, choices=planner.layouts(i,Math.min(i+22,total));
                 for(var j=i;j<Math.min(total,i+22);j++) {
                     var word=pending[j], after=pending[j+1], seconds=word.end-pending[i].start;
                     if(j>i && seconds>3.25) break;
-                    text+=(text ? " " : "")+word.text;
-                    var layout=alla ? allaText(text,limit,options.measure) : wrap(text,100);
-                    var rows=layout.split("\n");
-                    if(rows.length>lines) {
-                        if(j>i) break;
-                        // A glossary replacement can expand a single timed word into several lines.
-                        layout=rows.slice(0,lines-1).concat(rows.slice(lines-1).join(" ")).join("\n");
-                    }
-                    // Keep enough time to read a block and prefer clause boundaries over grammatical ties.
-                    var score=1.4+Math.max(0,.95-seconds)*1.6+Math.max(0,seconds-2.55)*.6+
-                        captionBoundary(word.text,after && after.text,j>i && pending[j-1].text)+costs[j+1];
+                    if(!choices[j-i])break;
+                    var layout=choices[j-i].text;
+                    var score=1.7+Math.max(0,.95-seconds)*1.9+Math.max(0,seconds-2.55)*.65+
+                        planner.ties[j]+choices[j-i].score+costs[j+1];
+                    if(after)score-=Math.min(.65,Math.max(0,after.start-word.end)*2);
+                    if(j===i && total>1 && seconds<.55)score+=1;
                     if(score<best) {best=score;cuts[i]={last:j,layout:layout};}
                 }
                 costs[i]=best;
@@ -376,7 +436,7 @@
                     spans.push([token.start,token.end,at,raw.length]);
                 }
                 pushCue("w"+first.first+"-"+last.last,cut.layout,Math.round(first.start*fps),
-                    Math.round(end*fps),alla ? remapSpans(raw,cut.layout,spans) : []);
+                    Math.round(end*fps),alla || mode==="active" || mode==="split" ? remapSpans(raw,cut.layout,spans) : []);
                 start=cut.last+1;
             }
             pending=[];
@@ -417,7 +477,6 @@
             mapped.forEach(function (w,i) {
                 w.text = source.sourceText.slice(i ? w.offset : 0, mapped[i+1] ? mapped[i+1].offset : source.sourceText.length).trim();
             });
-            var carried=[];
             source.phrases.forEach(function (p) {
                 var lo = p.wordStartIndex, hi = p.wordEndIndex;
                 if (lo === undefined && hi === undefined && mapped[used]) {
@@ -433,8 +492,7 @@
                 used = hi;
                 var tokens = mapped.slice(lo,hi);
                 var untimed = tokens.filter(function (w) { return !Number.isFinite(w.start) || !Number.isFinite(w.end) || w.end <= w.start; });
-                var displayed=carried.concat(displayWords(tokens,rules,options.clean));
-                carried=[];
+                var displayed=displayWords(tokens,rules,options.clean);
                 if (untimed.length) {
                     flushTimed();
                     warnings.push("Без времени: " + untimed.map(function (w) { return w.text; }).join(" "));
@@ -445,47 +503,21 @@
                         displayed[0].first<lo ? displayed[0].start : p.start,p.end);
                     return;
                 }
-                if(mode==="phrase") {
+                if(mode!=="word") {
                     displayed.forEach(function(w){
                         var prior=pending[pending.length-1];
-                        if(prior && (sentenceEnd(prior.text) || w.start-prior.end>(joinsNext(prior.text) ? .65 : .42)))
+                        if(prior && ((sentenceEnd(prior.spoken) && !enumerator(prior.spoken)) ||
+                                w.start-prior.end>(phraseCost(prior.spoken,w.text)>=4 ? .65 : .42)))
                             flushTimed();
                         pending.push(w);
                     });
                     return;
                 }
-                var following=mapped[hi], tail=displayed[displayed.length-1];
-                if(alla && tail && following && Number.isFinite(following.start) && following.start-tail.end<=.65)
-                    while(displayed.length && joinsNext(displayed[displayed.length-1].text)) carried.unshift(displayed.pop());
-                var group = [], line = 1, length = 0;
-                function flush(next) {
-                    if (!group.length) return;
-                    var text = "", spans = [], first = group[0], last = group[group.length-1];
-                    group.forEach(function (w) {
-                        text += w.separator;
-                        var from = text.length;
-                        text += w.text;
-                        spans.push([w.start,w.end,from,text.length]);
-                    });
-                    var start = first.first === lo && Number.isFinite(p.start) ? p.start : first.start;
-                    var end = last.last === hi-1 && Number.isFinite(p.end) ? p.end : last.end;
-                    if(alla && next && next.start>start) end=Math.min(end,next.start);
-                    add("w"+first.first+"-"+last.last, text, start, end, alla || mode === "active" || mode === "split" ? spans : []);
-                    group = []; line = 1; length = 0;
-                }
-                displayed.forEach(function (w) {
-                    var prev = group[group.length-1];
-                    if (prev && !(alla && joinsNext(prev.text)) &&
-                            (mode === "word" || w.start - prev.end > 0.65 || w.end - group[0].start > 5)) flush(w);
-                    var sep = group.length ? " " : "";
-                    if (!alla && group.length && length + 1 + w.text.length > limit) {
-                        if (line >= lines) { flush(); sep = ""; }
-                        else { line++; length = 0; sep = "\n"; }
-                    }
-                    w.separator = sep; length += (sep === " " ? 1 : 0) + w.text.length;
-                    group.push(w);
+                displayed.forEach(function(w){
+                    var start=w.first===lo && Number.isFinite(p.start) ? p.start : w.start;
+                    var end=w.last===hi-1 && Number.isFinite(p.end) ? p.end : w.end;
+                    add("w"+w.first+"-"+w.last,w.text,start,end,alla?[[w.start,w.end,0,w.text.length]]:[]);
                 });
-                flush(carried[0]);
             });
             flushTimed();
             if (used !== words.length) error("Часть слов отсутствует во фразах синхронизации.");

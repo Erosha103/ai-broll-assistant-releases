@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const fsp = fs.promises;
 const path = require("node:path");
 const { isIsoBaseMedia } = require("./download");
-const { CodexTransportError } = require("./codex-app-server");
+const { EDITING_MODEL, CodexTransportError } = require("./codex-app-server");
 const { codexReadinessFailure } = require("./codex-readiness");
 const { buildPlanningContext, normalizeSettings, normalizePlanningScope, parsePlan, DURATION_RANGES,
   SCHEMA_VERSION, MAX_SUGGESTIONS } = require("./broll-plan-contract");
@@ -25,6 +25,7 @@ const { createClientMediaPlanOperations } = require('./client-media-plan-operati
 const { createBrollRemoveOperations } = require('./broll-remove-operations');
 const { motionKnowledge } = require("./motion-knowledge");
 const { VERSION: UNIFIED_VERSION, unifiedPlanSchema, parseUnifiedPlan, unifiedInstructions } = require("./broll-unified-contract");
+const {normalizeProfile,allowed,planningRules}=require("./editing-profile");
 const { eligible: fallbackEligible, chooseAlternatives } = require("./material-fallback");
 function assertStock(item) {
   if (item.materialType && !["stock", "video"].includes(item.materialType))
@@ -62,6 +63,11 @@ function framingMatches(command, layer, composition) {
       !finite(layer.sourcePixelAspect) || layer.sourcePixelAspect <= 0 ||
       !Array.isArray(layer.position) || layer.position.length < 2 ||
       !Array.isArray(layer.scale) || layer.scale.length < 2) return false;
+  // The host reports the real footage transform inside the verified wrapper.
+  if (layer.split === true) {
+    if (!(composition.height > composition.width)) return false;
+    composition = { ...composition, height: Math.floor(composition.height / 2) };
+  }
   const compPar = composition.pixelAspect || 1;
   const scale = 100 * Math.max(
     composition.width * compPar / (layer.sourceWidth * layer.sourcePixelAspect),
@@ -122,6 +128,7 @@ function modelPrompt(modelContext, { photoMode = 'off', planMode = 'legacy' } = 
       : photoMode !== 'off'
       ? "This photo-only plan must offer still-image proposals for ALL supplied speech in the selected scope. The density setting does not exclude speech from this mode; the human can decline any proposal. Combine related phrases and choose meaningful conceptual illustrations when literal depiction is unsuitable."
       : `The selected density aims for ${density} of the composition, as guidance only. Do not meet a quota with irrelevant, repetitive or meaningless footage. Leave intervals uncovered when no sound visual idea exists.`,
+    "Treat motion shots in this film as one visual system: coherent type, palette, layout and rhythm. When consecutive motion shots share a subject, describe the outgoing object, its direction and matching incoming pose in BOTH visual descriptions. Do not invent transitions across unrelated shots.",
     "Decide scene changes from meaning, topic, action, emotion, pacing and transitions. Several related phrases may share one scene; a long phrase with successive ideas may have multiple consecutive scenes.",
     planMode === 'unified'
       ? "Cover the selected speech with ordered, non-overlapping choices, including explicit none intervals. Use only the supplied alignment boundaries."
@@ -162,6 +169,7 @@ function view(plan) {
     speechCoverage: plan.modelContext?.speechCoverage || null,
     summary: plan.summary, displayText: plan.displayText, suggestions: plan.suggestions,
     clientBinding: plan.clientBinding || null,
+    editingProfile: plan.modelContext?.editingProfile || null,
     coverage: calculatePlanCoverage(plan),
     usage: plan.usage, manualChanges: plan.manualChanges
   }));
@@ -573,7 +581,7 @@ async function validVideoFile(filePath, projectFile) {
 
 function createBrollPlanService({
   runtimeFactory, diagnose, search, download, cropPreview = createCropPreview,
-  store = createPlanStore(), now = Date.now, webService = null, photoService = null, videoReview = null, libraryService = null,
+  store = createPlanStore(), now = Date.now, webService = null, photoService = null, videoReview = null, libraryService = null, styleGuidance = null,
   recordDiagnostic = () => {}, knowledge = motionKnowledge
 } = {}) {
   const plans = new Map();
@@ -882,7 +890,7 @@ function createBrollPlanService({
     catch (error) { plan.alignment = previous; throw error; }
     return JSON.parse(JSON.stringify(plan.alignment));
   }
-  async function analyze(plan, plannerKnowledge) {
+  async function analyze(plan, plannerKnowledge, clientDesign) {
     let runtime, transportDetails;
     const startedAt = now();
     try {
@@ -902,10 +910,11 @@ function createBrollPlanService({
       runtime = await runtimeFactory({ planId: plan.id });
       liveRuntime.set(plan.id, runtime);
       if (plan.status === "cancelled") return;
+      if (clientDesign) recordDiagnostic("plan_create","stage",{stage:"attaching_knowledge",...clientDesign.trace});
       if (plannerKnowledge) recordDiagnostic("plan_create", "stage", { stage: "attaching_knowledge", ...plannerKnowledge.trace });
       const result = await runtime.propose({
-        prompt: modelPrompt(plan.modelContext, { photoMode: plan.photoMode, planMode: plan.planMode }) + (plan.planMode === "unified" ? "\n" + unifiedInstructions() : plan.photoMode !== "off" ? "\n" + photoInstructions(plan.photoMode) : webService ? "\n" + mixedInstructions() : "") + (plannerKnowledge ? "\n" + plannerKnowledge.text : ""),
-        outputSchema: plan.planMode === "unified" ? unifiedPlanSchema(plan.settings) : plan.photoMode !== "off" ? photoPlanSchema(plan.settings, plan.photoMode) : webService ? mixedPlanSchema(plan.settings) : planOutputSchema(plan.settings),
+        prompt: modelPrompt(plan.modelContext, { photoMode: plan.photoMode, planMode: plan.planMode }) + (plan.planMode === "unified" ? "\n" + unifiedInstructions(plan.modelContext.editingProfile) + planningRules(plan.modelContext.editingProfile) + (clientDesign ? "\n"+clientDesign.text : "") : plan.photoMode !== "off" ? "\n" + photoInstructions(plan.photoMode) : webService ? "\n" + mixedInstructions() : "") + (plannerKnowledge ? "\n" + plannerKnowledge.text : ""),
+        outputSchema: plan.planMode === "unified" ? unifiedPlanSchema(plan.settings,plan.modelContext.editingProfile) : plan.photoMode !== "off" ? photoPlanSchema(plan.settings, plan.photoMode) : webService ? mixedPlanSchema(plan.settings) : planOutputSchema(plan.settings),
         model: plan.model, effort: plan.effort
       });
       if (plan.status === "cancelled") return;
@@ -960,7 +969,7 @@ function createBrollPlanService({
     }
   }
 
-  async function start({ aeContext, alignment, settings, model = null, effort = null,
+  async function start({ aeContext, alignment, settings, editingProfile, model = null, effort = null,
     replaceConfirmed = false, replacePlanId = null, firstHalf = false, planningScope, photoMode = "off", planMode = "legacy" } = {}) {
     await ensureLoaded();
     if (!["legacy", "unified"].includes(planMode)) fail("INVALID_PLAN_MODE", "Неизвестный формат планирования.");
@@ -973,6 +982,7 @@ function createBrollPlanService({
     if (model !== null && (typeof model !== "string" || !model.trim() || model.length > 120)) {
       fail("INVALID_MODEL", "Некорректная модель Codex.");
     }
+    model = model?.trim() || EDITING_MODEL;
     if (effort !== null && !["low", "medium", "high", "xhigh", "max"].includes(effort)) {
       fail("INVALID_EFFORT", "Некорректный уровень усилия Codex.");
     }
@@ -1002,7 +1012,20 @@ function createBrollPlanService({
       if (!activePlans().some(plan => plan.id === replacePlanId))
         fail("PLAN_ALREADY_REPLACED", "Этот план уже заменён. Откройте текущий план перед новым анализом.", 409);
     }
-    let plannerKnowledge;
+    let plannerKnowledge, clientDesign;
+    const profile=planMode==="unified" ? normalizeProfile(editingProfile) : null;
+    if(profile) {
+      if(!profile.libraryId || profile.libraryId!==context.modelContext.clientBinding?.clientId || !allowed("clientMedia",profile)){
+        delete context.modelContext.clientBinding;
+        profile.sources.clientMedia="off";
+      }
+      delete profile.libraryId;
+      context.modelContext.editingProfile=profile;
+      if(profile.style && allowed("motion",profile)){
+        if(!styleGuidance)fail("STYLE_UNAVAILABLE","Обновите Helper для использования стиля.",409);
+        clientDesign=styleGuidance(profile.style,"idea",context.modelContext.segments.map(s=>s.text).join(" "));
+      }
+    }
     if (planMode === "unified") {
       try { plannerKnowledge = knowledge.select("planner",context.modelContext.segments.map(s=>s.text).join(" ")); }
       catch (error) {
@@ -1011,7 +1034,7 @@ function createBrollPlanService({
       }
     }
     const key = planMode === "unified" ? digest({ base: planCacheKey(context, model, effort), unified: UNIFIED_VERSION, clientBinding: context.modelContext.clientBinding || null, motionCue: plannerKnowledge?.trace.knowledgeDigest || null,
-      schema: unifiedPlanSchema(context.settings), prompt: unifiedInstructions() }) : photoMode !== "off" ? digest({ base: planCacheKey(context, model, effort), photoMode,
+      profile, design:clientDesign?.text, schema: unifiedPlanSchema(context.settings,profile), prompt: unifiedInstructions(profile)+planningRules(profile) }) : photoMode !== "off" ? digest({ base: planCacheKey(context, model, effort), photoMode,
       schema: photoPlanSchema(context.settings, photoMode), prompt: photoInstructions(photoMode) }) : webService ? digest({ base: planCacheKey(context, model, effort), web: MIXED_VERSION,
       schema: mixedPlanSchema(context.settings), prompt: mixedInstructions() }) : planCacheKey(context, model, effort);
     // Explicit replacement must create a separate plan. A cached plan may
@@ -1031,6 +1054,10 @@ function createBrollPlanService({
       item.snapshot && item.snapshot.target &&
       item.snapshot.target.projectFile === context.snapshot.target.projectFile &&
       item.snapshot.target.compositionId === context.snapshot.target.compositionId &&
+      // Creating a plan never replaces records attached to a deleted layer.
+      // Still protect edits on the current source and any other live source.
+      (item.snapshot.target.layerId === context.snapshot.target.layerId ||
+        context.snapshot.layers.some(layer => layer.id === item.snapshot.target.layerId)) &&
       (item.modelContext?.planningScope || "full") === scope &&
       item.manualChanges > 0 && item.status === "ready");
     if (prior && replaceConfirmed !== true) {
@@ -1057,7 +1084,7 @@ function createBrollPlanService({
       throw error;
     }
     setImmediate(() => {
-      void analyze(plan, plannerKnowledge).catch(() => {
+      void analyze(plan, plannerKnowledge, clientDesign).catch(() => {
         // A failed state write can escape analyze's catch block. Keep Helper
         // alive, and require an explicit retry rather than replaying Codex.
         plan.status = "error";
@@ -1098,7 +1125,7 @@ function createBrollPlanService({
     return view(plan);
   }
 
-  async function searchOne(id, suggestionId, { query } = {}) {
+  async function searchOne(id, suggestionId, { query, automatic, alternative } = {}) {
     await ensureLoaded();
     const plan = getInternal(id);
     assertReady(plan);
@@ -1117,14 +1144,23 @@ function createBrollPlanService({
     }
     if (typeof search !== "function") fail("SEARCH_UNAVAILABLE", "Поиск Magnific не настроен.", 503);
     if (busyCards.size) fail("TASK_BUSY", "Дождитесь завершения текущего поиска или загрузки.", 409);
-    const queries = query === undefined ? item.searchQueries : [query, ...item.searchQueries];
+    const retry = automatic === true && alternative === true && plan.schemaVersion === UNIFIED_VERSION;
+    if (retry && (item.selectedVideoId || item.decision !== "pending" || item.search.error ||
+        !["empty","found"].includes(item.search.status) || item.download.status !== "none" || query !== undefined))
+      fail("AUTO_RETRY_BLOCKED", "Карточка изменена. Повторный поиск остановлен.", 409);
+    const prior = item.search;
+    const remaining = retry && videoReview && !prior.autoReviewed && prior.items.length &&
+      prior.items.every(v => v.visualReview?.status === "unverified");
+    const queries = retry ? [...item.searchQueries.filter(q => q !== prior.queryUsed), prior.queryUsed].filter(Boolean) :
+      query === undefined ? item.searchQueries : [query, ...item.searchQueries];
     const previousQuery = item.customQuery || item.search.queryUsed || item.searchQueries[0];
     const sameQuery = typeof query === "string" && typeof previousQuery === "string" &&
       query.trim().replace(/\s+/g, " ").toLowerCase() ===
       previousQuery.trim().replace(/\s+/g, " ").toLowerCase();
     // Exclude only the immediately preceding batch. A later click may show
     // earlier results again; changing the query starts with its best matches.
-    const excludeItems = sameQuery && item.search.status === "found"
+    const excludeItems = retry ? [...prior.items,...(prior.rejected || [])].slice(0,5) :
+      sameQuery && item.search.status === "found"
       ? item.search.items.slice(0, 5) : [];
     const key = id + ":" + suggestionId;
     busyCards.add(key);
@@ -1137,21 +1173,22 @@ function createBrollPlanService({
       item.search.status = "searching";
       item.search.error = null;
       await persist(plan);
-      let result = await searchCandidates({
+      let result = remaining ? { ...prior, items: prior.items.map(v=>({...v})) } : await searchCandidates({
         queries, search, maxItems: 5, signal: controller.signal, cache: searchCache,
         excludeItems
       });
       if (plan.schemaVersion === UNIFIED_VERSION && result.items.length) {
-        const reviewed = videoReview ? await videoReview.review({ suggestion: item, items: result.items,
+        const reviewed = videoReview ? await videoReview.review({ suggestion: item, items: result.items, automatic: automatic === true,
           projectFile: plan.snapshot.target.projectFile, composition: plan.snapshot.composition, model: plan.model, effort: plan.effort,
           signal: controller.signal, onStage: message => { item.search.message = String(message?.message || message).slice(0, 200); } }) :
           { items: result.items.map(found => ({ ...found, visualReview: { status: "unverified", sampleOnly: true,
             reason: "Автопроверка кадра недоступна. Посмотрите превью перед одобрением." } })) };
         if (controller.signal.aborted) throw Object.assign(new Error("Поиск отменён."), { name: "AbortError" });
-        result = { ...result, items: reviewed.items, rejected: reviewed.rejected || [], reviewUsage: reviewed.usage || null,
+        result = { ...result, items: reviewed.items, rejected: remaining ? [...(prior.rejected || []),...(reviewed.rejected || [])] : reviewed.rejected || [],
+          autoReviewed: automatic === true, reviewUsage: reviewed.usage || null,
           status: reviewed.items.length ? "found" : "empty" };
       }
-      item.search = { ...result, error: null };
+      item.search = { ...result, ...(retry && !remaining ? {alternativeTried:true} : {}), error: null };
       if (query !== undefined) {
         item.customQuery = query.trim();
         plan.manualChanges += 1;
@@ -1291,13 +1328,13 @@ function createBrollPlanService({
       if (!item.fallback.options?.length) {
         item.fallback.decisionRequested = true;
         await persist(plan);
-        const decision = await chooseAlternatives({ suggestion: item, runtimeFactory, diagnose,
+        const decision = await chooseAlternatives({ profile: plan.modelContext?.editingProfile, suggestion: item, runtimeFactory, diagnose,
           model: plan.model, effort: plan.effort, signal: controller.signal });
         item.fallback.options = decision.options; item.fallback.usage = decision.usage;
         await persist(plan);
       }
       if (controller.signal.aborted) fail("FALLBACK_CANCELLED", "Подбор замены отменён.");
-      const option = item.fallback.options.find(candidate => !item.fallback.attemptedTypes.includes(candidate.materialType));
+      const option = item.fallback.options.find(candidate => allowed(candidate.materialType,plan.modelContext?.editingProfile) && !item.fallback.attemptedTypes.includes(candidate.materialType));
       if (!option) {
         item.fallback.status = "exhausted";
         item.fallback.message = "Подходящих материалов не найдено. Выберите тип вручную или пропустите этот фрагмент; автоматические запросы завершены.";
@@ -2120,6 +2157,25 @@ function createBrollPlanService({
 
   return {
     start, current, get, getAlignment, saveAlignment, cancel,
+    async lessonSources(target){
+      await ensureLoaded();
+      const rows=[];
+      for(const p of plans.values()){
+        const t=p.snapshot?.target,profile=p.modelContext?.editingProfile;
+        if(p.status!=="ready" || !t || t.projectFile!==target.projectFile || t.compositionId!==target.compId ||
+            profile?.client!==target.client || (profile?.style?.id||"")!==target.styleId ||
+            (profile?.style?.version||0)!==target.version)continue;
+        for(const item of p.suggestions){
+          if(item.materialType==="motion"){
+            rows.push({link:"motion-"+p.id+"-"+item.id,type:"motion"});
+          }else if(item.insertion?.status==="inserted"){
+            const layer=item.insertion.report?.actual?.layer;
+            if(layer)rows.push({link:item.insertion.commandId,type:item.materialType,id:layer.id,source:layer.sourceItemId});
+          }
+        }
+      }
+      return rows;
+    },
     searchOne, selectVideo, deselectVideo, updateTiming, switchMaterial, fallbackMaterial,
     approve, approveAll, downloadOne, resetStockDownload, previewCrop, beginApply, reportApply,
     getApplyBlockers, reconcileApplyBlockers,
@@ -2127,7 +2183,7 @@ function createBrollPlanService({
     beginRemove: removal.begin, reportRemove: removal.report,
     prepareWeb: web.prepare, webAsset: web.asset, useStock: web.useStock,
     preparePhoto: photo.prepare, selectPhoto: photo.select, photoAsset: photo.preview, downloadPhoto: photo.download,
-    libraryClients: library.clients, setLibraryClient: library.setClient, prepareLibrary: library.prepare, selectLibrary: library.select,
+    projectLibrary: library.projectLibrary, libraryClients: library.clients, setLibraryClient: library.setClient, prepareLibrary: library.prepare, selectLibrary: library.select,
     downloadLibrary: library.download, libraryThumb: library.thumb, libraryPreview: library.preview,
     libraryProgress: async (id, suggestionId) => { await ensureLoaded(); const item = plans.get(id)?.suggestions.find(v => v.id === suggestionId); return item?.materialType === 'clientMedia' ? item.clientMedia?.progress || null : null; },
     beginWebMotion: web.beginMotion, reportWebMotion: web.reportMotion

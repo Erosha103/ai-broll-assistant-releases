@@ -18,6 +18,8 @@ const DEFAULT_RUNTIME_DIR = path.join(APP_RUNTIME_DIR, "codex-runtime");
 // CLI. This app-specific user-profile directory is reported unchanged by the
 // installed executable and remains separate from the user's normal ~/.codex.
 const DEFAULT_CODEX_HOME = path.join(APP_RUNTIME_DIR, "codex-home");
+// Scoped to the panel. Never write a model selection to the editor's global Codex profile.
+const EDITING_MODEL = "gpt-6.3-astra";
 const PERMISSION_PROFILE = "ai_broll_analysis";
 const CLIENT_INFO = Object.freeze({ name: "ai_broll_assistant", title: "AI B-Roll Assistant", version: "0.4.0" });
 const UNSAFE_RUNTIME_REASON = "Безопасная изоляция инструментов Codex не подтверждена. Анализ моделью заблокирован.";
@@ -476,6 +478,7 @@ class CodexAppServer {
     // Windows always uses its native executable, including upgrades from a
     // package that saved a WSL selection in codex-runtime.json.
     this.codexPath = options.codexPath;
+    this.catalogOnly = options.catalogOnly === true;
     this.noExecutionEnvironment = process.platform === "win32";
     this.windowsCompatibility = windowsRuntimeCompatibility(process.platform,
       typeof options.spawnImpl === "function" && options.windowsRelease ? options.windowsRelease : os.release());
@@ -565,6 +568,18 @@ class CodexAppServer {
       const result = await this._request("account/read", { refreshToken: false }, this.startupTimeoutMs);
       const type = result && result.account && result.account.type;
       this.accountType = typeof type === "string" ? type : null;
+      if (this.catalogOnly) {
+        // Listing available models must never open a thread or enable model turns.
+        const models=[];
+        let cursor;
+        for(let page=0;page<4;page++){
+          const list=await this._request("model/list",{limit:100,cursor},this.startupTimeoutMs);
+          models.push(...list.data);
+          if(!list.nextCursor || cursor===list.nextCursor)break;
+          cursor=list.nextCursor;
+        }
+        return {models};
+      }
       try {
         const config = await this._request("config/read", { cwd: this.cwd, includeLayers: true }, this.startupTimeoutMs);
         Object.assign(this.runtimeDiagnostics, summarizeConfigRead(config, this.cwd, { webSearchMode: this.webSearchMode,
@@ -581,7 +596,7 @@ class CodexAppServer {
           const request = (method, params) => this._request(method, params, this.startupTimeoutMs);
           if (this.noExecutionEnvironment) await verifyNoExecutionEnvironments(request);
           const started = await this._request("thread/start", {
-            cwd: this.cwd, approvalPolicy: "never", serviceName: "ai_broll_assistant",
+            cwd: this.cwd, approvalPolicy: "never", serviceName: "ai_broll_assistant", model: EDITING_MODEL,
             ...(this.noExecutionEnvironment ? { environments: [], dynamicTools: [], ephemeral: true } : {}),
             permissions: PERMISSION_PROFILE
           }, this.startupTimeoutMs);
@@ -842,7 +857,7 @@ class CodexAppServer {
   _resetIdle(active) {
     clearTimeout(active.idleTimer);
     active.idleTimer = setTimeout(() => {
-      this._fatal("CODEX_OUTCOME_UNKNOWN", "Связь с Codex прервалась или ответ слишком долго не поступает. Результат задачи неизвестен; автоматический повтор отключён.");
+      this._fatal("CODEX_IDLE_TIMEOUT", "Связь с Codex прервалась или ответ слишком долго не поступает. Результат задачи неизвестен; автоматический повтор отключён.");
     }, this.idleTimeoutMs);
   }
 
@@ -893,7 +908,8 @@ class CodexAppServer {
   _fatal(code, message) {
     if (this.state === "broken" || this.state === "closed") return;
     this.state = "broken";
-    const error = new CodexTransportError(this.activeTurn ? "CODEX_OUTCOME_UNKNOWN" : code, this.activeTurn ? "Соединение с Codex потеряно во время задачи. Её итог неизвестен; автоматического повтора не будет." : message);
+    const error = new CodexTransportError(this.activeTurn ? "CODEX_OUTCOME_UNKNOWN" : code, this.activeTurn ? "Соединение с Codex потеряно во время задачи. Её итог неизвестен; автоматического повтора не будет." : message,
+      this.activeTurn ? { causeCode: code, ...(code === "CODEX_IDLE_TIMEOUT" ? {idleTimeoutMs:this.idleTimeoutMs} : {}) } : undefined);
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
     this.pending.clear();
     if (this.activeTurn && !this.activeTurn.settled) {
@@ -932,7 +948,11 @@ class CodexAppServer {
       threadId, input: [{ type: "text", text: prompt }, ...(options.imageInput || [])], outputSchema,
       approvalPolicy: "never", ...(this.noExecutionEnvironment ? { environments: [] } : {})
     };
-    if (typeof options.model === "string" && options.model) params.model = options.model;
+    params.model = options.model || EDITING_MODEL;
+    if (params.model === EDITING_MODEL && this.defaultModel && this.defaultModel !== EDITING_MODEL) {
+      throw new CodexTransportError("CODEX_EDITING_MODEL_UNAVAILABLE",
+        "Codex не подтвердил GPT-6.3 Astra. Обновите Codex CLI и проверьте доступ к модели в аккаунте плагина.");
+    }
     if (typeof options.effort === "string" && options.effort) params.effort = options.effort;
     const active = { threadId, turnId: null, itemsByTurn: new Map(), usageByTurn: new Map(), webSearchByTurn: new Map(), webSourcesByTurn: new Map(), webSearchStartedByTurn: new Map(), webDiagnostics: new Set(), webResultsByTurn: new Map(), imagesByTurn: new Map(),
       itemBytes: 0, itemCount: 0, earlyCompletions: new Map(), settled: false };
@@ -1083,6 +1103,21 @@ async function diagnoseCodex(options = {}) {
       result.windowsSandboxSupported = started.windowsSandboxSupported;
       result.configIntegrityVerified = started.configIntegrityVerified;
       result.runtimeSafe = started.runtimeSafe;
+      if (started.runtimeSafe && started.accountType === "chatgpt") {
+        result.editingModel = EDITING_MODEL;
+        result.editingModelAvailable = false;
+        let cursor;
+        do {
+          const catalog = await peer._request("model/list", { limit: 100, cursor }, peer.startupTimeoutMs);
+          if (catalog?.data?.some(item => item.model === EDITING_MODEL)) {
+            result.editingModelAvailable = peer.defaultModel === EDITING_MODEL;
+            break;
+          }
+          if (cursor || !catalog?.nextCursor) break;
+          cursor = catalog.nextCursor;
+        } while (cursor);
+        if (!result.editingModelAvailable) result.code = "CODEX_EDITING_MODEL_UNAVAILABLE";
+      }
       if (!started.accountType) result.code = "CODEX_AUTH_REQUIRED";
       else if (started.accountType !== "chatgpt") result.code = "CODEX_CHATGPT_AUTH_REQUIRED";
       else if (started.windowsSandboxSupported === false) result.code = "CODEX_WINDOWS_SANDBOX_UNSUPPORTED";
@@ -1120,7 +1155,7 @@ async function diagnoseCodex(options = {}) {
 }
 
 module.exports = {
-  CodexAppServer, CodexTransportError, diagnoseCodex,
+  EDITING_MODEL, CodexAppServer, CodexTransportError, diagnoseCodex,
   windowsRuntimeCompatibility,
   resolveCodexExecutable, sanitizedCodexEnv, summarizeConfigRead,
   hasRestrictedReadSandbox, probeRuntimeLoopback, DEFAULT_CODEX_HOME, UNSAFE_RUNTIME_REASON

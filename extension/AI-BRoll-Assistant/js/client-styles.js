@@ -7,7 +7,7 @@
         instructions:"Ручная инструкция"};
     var levelNames = {required:"Обязательное",preferred:"Предпочтение",variation:"Вариация",technique:"Приём",forbidden:"Запрет"};
     var changeNames = {new:"Новое знание",confirmed:"Подтверждение",refine:"Уточнение",variation:"Вариация",conflict:"Противоречие"};
-    var sceneNames = {motion:"Графика",talking:"Говорящий человек",video:"Видео",photo:"Фото",captions:"Субтитры",
+    var sceneNames = {motion:"Графика",talking:"Говорящий человек",video:"Видео",photo:"Фото",web:"Веб-сцена",captions:"Субтитры",
         foreign:"Сторонний материал",mixed:"Смешанная сцена"};
     var store = [], profile, busy, dirty, testing, rules = [];
     var el = function (key) { return document.getElementById("style" + key); };
@@ -186,6 +186,7 @@
         old.forEach(function(r){append(body,"p","Убрано · "+r.slot+" · "+r.text,"hint");});
     }
     function render() {
+        window.AIBrollProfile?.showReport(profile);
         el("Editor").hidden=!profile;
         dirty=false; rules=[];
         if(!profile)return;
@@ -308,7 +309,7 @@
         on("New",async function(){
             if(testing)return;
             if(!await permissionToDiscard())return;
-            set({draft:{title:"",description:"",clients:[],rules:[],sources:[]},versions:[],research:[],pending:[]});
+            set({draft:{title:"",description:"",clients:[window.AIBrollProfile?.client()].filter(Boolean),rules:[],sources:[]},versions:[],research:[],pending:[]});
             el("Name").focus();status("Укажите название нового стиля.");
         });
         on("Save",async function(){await save(true);status("Черновик сохранён.","success");});
@@ -323,7 +324,10 @@
             AIBrollReference.openStyleSession(profile,async function (reports) {
                 var current=(await request("get",{id:id})).profile;
                 var reply=await request("receive",{id:id,edition:current.edition,reports:reports});
-                if(profile?.id===id && !dirty)set(reply.profile);
+                if(profile?.id===id && !dirty){
+                    set(reply.profile);
+                    window.AIBrollProfile?.showReport(reply.profile,reply.montage);
+                }
                 await refresh();
                 status(reply.addedSources ? "Получены предложения к стилю · "+reply.profile.pending.length :
                     "Эти разборы уже добавлены в стиль.","success");
@@ -391,8 +395,18 @@
     function selector(root,spec,onChange) {
         var client=root.querySelector('[data-motion="styleClient"]'), select=root.querySelector('[data-motion="styleVersion"]');
         if (!client || !select) return {current:function(){return null;},disable:function(){}};
-        var key="aibroll-motion-style:"+String(spec.target.projectFile||spec.sceneId), chosen=spec.style||null;
-        if(!chosen)try{chosen=JSON.parse(localStorage.getItem(key));}catch(_){}
+        var key="aibroll-card-style:"+spec.sceneId, chosen, override=false;
+        var label=root.querySelector('[data-motion="styleSummary"]'), reset=root.querySelector('[data-motion="styleReset"]');
+        function inherit(){
+            if(spec.style)return spec.style;
+            if(window.AIBrollProfile)return window.AIBrollProfile.style(spec.target.projectFile,spec.planStyle);
+            return spec.planStyle||null;
+        }
+        if(!spec.style)try{
+            var saved=localStorage.getItem(key);
+            if(saved!==null){chosen=JSON.parse(saved);override=true;}
+        }catch(_){}
+        if(!override)chosen=inherit();
         function render(){
             var active=store.filter(function(s){return !s.archived&&s.versions.length;});
             var clients=Array.from(new Set(active.flatMap(function(s){return s.versions.flatMap(function(v){return v.clients||[];});}))).sort();
@@ -409,22 +423,38 @@
             var exact=chosen?chosen.id+":"+chosen.version:"";
             if(exact && !rows.some(function(r){return r[0]===exact;}))rows.push([exact,"Версия недоступна"]);
             options(select,rows,exact);
+            if(label)label.textContent=(spec.style?"Тест":override?"Только эта вставка":"Стиль проекта")+" · "+
+                (chosen?.client?chosen.client+" · ":"")+(chosen?select.options[select.selectedIndex].text:"без стиля");
+            if(reset)reset.hidden=!override||!!spec.style;
         }
         function selectStyle(){
             var pair=select.value.split(":");
             chosen=pair.length===2?{id:pair[0],version:Number(pair[1]),client:client.value}:null;
-            if(!spec.style)try{localStorage.setItem(key,JSON.stringify(chosen));}catch(_){}
+            if(!spec.style){override=true;try{localStorage.setItem(key,JSON.stringify(chosen));}catch(_){}render();}
             onChange();
         }
         client.addEventListener("change",function(){chosen=null;render();selectStyle();});
         select.addEventListener("change",selectStyle);
+        if(reset)reset.onclick=function(){
+            if(spec.style)return;
+            localStorage.removeItem(key);override=false;chosen=inherit();client.value="";render();onChange();
+        };
         // Motion cards are recreated with the B-roll list. Keep one listener
         // only while this card is part of the panel.
-        function refreshCard(){if(root.isConnected)render();else window.removeEventListener("aibroll:styles",refreshCard);}
+        function refreshCard(){
+            if(root.isConnected){
+                if(!override){chosen=inherit();client.value="";}
+                render();onChange();
+            }else{
+                window.removeEventListener("aibroll:styles",refreshCard);
+                window.removeEventListener("aibroll:profile",refreshCard);
+            }
+        }
+        window.addEventListener("aibroll:profile",refreshCard);
         window.addEventListener("aibroll:styles",refreshCard);
         render();
-        return {current:function(){return chosen;},disable:function(value){client.disabled=select.disabled=value||!!spec.style;}};
+        return {current:function(){return chosen;},disable:function(value){client.disabled=select.disabled=value||!!spec.style;if(reset)reset.disabled=value;}};
     }
-    window.AIBrollStyles={selector:selector};
+    window.AIBrollStyles={selector:selector,catalog:function(){return store;}};
     document.addEventListener("DOMContentLoaded",wire);
 }());

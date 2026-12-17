@@ -1,6 +1,6 @@
 "use strict";
 
-// One bounded review of genuine provider preview images, never paid originals.
+// Bounded batches of genuine provider previews. Never request paid originals.
 // This checks a sampled still, not the motion or every frame of the video.
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -72,8 +72,23 @@ async function loadPreview({ item, projectFile, signal, assets, fetchImpl }) {
 function createVideoVisualReview({ runtimeFactory = defaultRuntimeFactory, assets = photoAssets,
   fetchImpl = assets.fetchPublic, timeoutMs = 150000, now = Date.now } = {}) {
   const cache = new Map(), cacheTtlMs = 10 * 60 * 1000;
-  async function review({ suggestion, items, projectFile, composition, model = null, effort = null,
-    signal: inputSignal, onStage } = {}) {
+  async function review(options = {}) {
+    const started = now();
+    const first = await reviewBatch(options);
+    // Only an explicit rejection of every sampled image justifies another
+    // turn. Don't retry a network/model failure or touch unverified originals.
+    if (options.automatic !== true || first.rejected.length !== MAX_CANDIDATES ||
+        !first.items.length || options.items.length > 5 || now() - started >= timeoutMs) return first;
+    const rest = options.items.slice(MAX_CANDIDATES);
+    const second = await reviewBatch({ ...options, items: rest, onStage: step =>
+      options.onStage?.({ ...step, message: "Оставшиеся варианты · " + step.message }) },
+      Math.max(1,timeoutMs - (now()-started)));
+    return {items: second.items, rejected: first.rejected.concat(second.rejected),
+      usage: first.usage && second.usage ? {first:first.usage,additional:second.usage} : first.usage || second.usage,
+      cacheHit: first.cacheHit && second.cacheHit};
+  }
+  async function reviewBatch({ suggestion, items, projectFile, composition, model = null, effort = null,
+    signal: inputSignal, onStage } = {}, budget = timeoutMs) {
     if (!suggestion || typeof suggestion.visualDescription !== "string" || suggestion.visualDescription.length > 3000 ||
         typeof suggestion.spokenText !== "string" || suggestion.spokenText.length > 10000 ||
         !Array.isArray(items) || items.length > 20 || items.some(item => !item || !["string", "number"].includes(typeof item.id)) ||
@@ -91,7 +106,7 @@ function createVideoVisualReview({ runtimeFactory = defaultRuntimeFactory, asset
     };
     if (cached) cache.delete(cacheKey);
     const deadline = new AbortController(), signal = inputSignal ? AbortSignal.any([inputSignal, deadline.signal]) : deadline.signal;
-    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    const timer = setTimeout(() => deadline.abort(), budget);
     let runtime, rejectAbort;
     const abortError = () => Object.assign(new Error(deadline.signal.aborted ? "Истекло время проверки превью видео." : "Проверка превью видео отменена."),
       { code: deadline.signal.aborted ? "VIDEO_REVIEW_TIMEOUT" : "VIDEO_REVIEW_CANCELLED", status: 499 });
