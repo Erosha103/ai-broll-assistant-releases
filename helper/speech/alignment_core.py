@@ -67,15 +67,72 @@ def source_words(text: str) -> list[SourceWord]:
     return words
 
 
+_SMALL = "ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать".split()
+_TENS = "двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто".split()
+_HUNDREDS = "сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот".split()
+_NUMBER = re.compile(r"([+-]?)(0|[1-9][0-9]{0,8})(?:[,.]([0-9]{1,3}))?(%?)")
+
+
+def _form(n: int, one: str, few: str, many: str) -> str:
+    if 11 <= n % 100 <= 14:
+        return many
+    if n % 10 == 1:
+        return one
+    return few if 2 <= n % 10 <= 4 else many
+
+
+def _cardinal(n: int, feminine: bool = False) -> list[str]:
+    if not n:
+        return ["ноль"]
+    spoken = []
+    for scale, forms in ((1000000, ("миллион", "миллиона", "миллионов")),
+                         (1000, ("тысяча", "тысячи", "тысяч"))):
+        group, n = divmod(n, scale)
+        if group:
+            spoken.extend(_cardinal(group, scale == 1000))
+            spoken.append(_form(group, *forms))
+    if n >= 100:
+        spoken.append(_HUNDREDS[n // 100 - 1])
+        n %= 100
+    if n >= 20:
+        spoken.append(_TENS[n // 10 - 2])
+        n %= 10
+    if n:
+        spoken.append({1: "одна", 2: "две"}.get(n, _SMALL[n]) if feminine else _SMALL[n])
+    return spoken
+
+
+def _spoken_number(text: str) -> list[str]:
+    # Keep dates, ordinals, ranges and mixed units for manual review.
+    match = _NUMBER.fullmatch(text.strip('«»“”"()[]{}!?;:').rstrip(".,"))
+    if not match:
+        return []
+    sign, whole, fraction, percent = match.groups()
+    n = int(whole)
+    if not fraction and not percent and 1900 <= n <= 2099:
+        return []
+    spoken = {"-": ["минус"], "+": ["плюс"]}.get(sign, [])
+    spoken.extend(_cardinal(n, bool(fraction)))
+    if fraction:
+        spoken.append(_form(n, "целая", "целых", "целых"))
+        part = int(fraction)
+        spoken.extend(_cardinal(part, True))
+        stem = ("десят", "сот", "тысячн")[len(fraction) - 1]
+        spoken.append(stem + _form(part, "ая", "ых", "ых"))
+    if percent:
+        spoken.append("процента" if fraction else _form(n, "процент", "процента", "процентов"))
+    return spoken
+
+
 def model_words(words: list[SourceWord], dictionary: dict[str, int]) -> tuple[list[int], list[str]]:
     """Return source indices and model tokens, omitting unsupported words."""
     indices: list[int] = []
     tokens: list[str] = []
     for index, word in enumerate(words):
-        token = word.model_text
-        if token and all(character in dictionary for character in token):
-            indices.append(index)
-            tokens.append(token)
+        parts = _spoken_number(word.text) if any(c.isdigit() for c in word.text) else [word.model_text]
+        if parts and all(part and all(c in dictionary for c in part) for part in parts):
+            indices.extend([index] * len(parts))
+            tokens.extend(parts)
     if not tokens:
         raise ValidationError(
             "Модель выравнивания не поддерживает символы расшифровки. Проверьте язык и напишите числа словами."

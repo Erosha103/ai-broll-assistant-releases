@@ -969,16 +969,27 @@ function createBrollPlanService({
     }
   }
 
-  async function start({ aeContext, alignment, settings, editingProfile, model = null, effort = null,
+  // Runtime only. Never store a panel lease in a plan, cache or model prompt.
+  const assemblyOwners = new WeakMap();
+  function checkPlanningSlot(token, file) {
+    const scheduler = require("./assembly-scheduler").scheduler;
+    if (token && !scheduler.planning(token,file))
+      fail("ASSEMBLY_EXPIRED","Проверьте очередь сборки и активный проект.",409);
+    for (const other of plans.values()) {
+      if (!ACTIVE.has(other.status)) continue;
+      const owner = assemblyOwners.get(other);
+      if (!token || token === owner || !scheduler.planning(owner,other.snapshot.target.projectFile))
+        fail("TASK_BUSY", "Дождитесь завершения предыдущего анализа Codex.", 409);
+    }
+  }
+  async function start({ aeContext, alignment, settings, editingProfile, model = null, effort = null, assemblyToken,
     replaceConfirmed = false, replacePlanId = null, firstHalf = false, planningScope, photoMode = "off", planMode = "legacy" } = {}) {
     await ensureLoaded();
     if (!["legacy", "unified"].includes(planMode)) fail("INVALID_PLAN_MODE", "Неизвестный формат планирования.");
     if (planMode === "unified" && (!photoService || !webService)) fail("MATERIALS_UNAVAILABLE", "Обновите Helper: нужны модули фотографий и веб-сцен.", 503);
     if (!["off", "auto", "search", "generate"].includes(photoMode)) fail("INVALID_PHOTO_MODE", "Неизвестный режим изображений.");
     if (photoMode !== "off" && !photoService) fail("PHOTO_UNAVAILABLE", "Подготовка изображений недоступна.", 503);
-    if ([...plans.values()].some(item => ACTIVE.has(item.status))) {
-      fail("TASK_BUSY", "Дождитесь завершения предыдущего анализа Codex.", 409);
-    }
+    checkPlanningSlot(assemblyToken,aeContext?.composition?.projectFile);
     if (model !== null && (typeof model !== "string" || !model.trim() || model.length > 120)) {
       fail("INVALID_MODEL", "Некорректная модель Codex.");
     }
@@ -991,9 +1002,7 @@ function createBrollPlanService({
     const context = buildPlanningContext({ aeContext, alignment, settings, jobId: id, planningScope: scope,
       includeShortWordAnchors: planMode === "unified" });
     if (libraryService) { try { context.modelContext.clientBinding = await libraryService.binding(context.snapshot.target.projectFile); } catch (_) {} }
-    if ([...plans.values()].some(item => ACTIVE.has(item.status))) {
-      fail("TASK_BUSY", "Дождитесь завершения предыдущего анализа Codex.", 409);
-    }
+    checkPlanningSlot(assemblyToken,context.snapshot.target.projectFile);
     if (replacePlanId !== null) {
       if (replaceConfirmed !== true || typeof replacePlanId !== "string")
         fail("PLAN_REPLACEMENT_NOT_CONFIRMED", "Подтвердите удаление текущего плана и новый анализ.", 409);
@@ -1074,6 +1083,8 @@ function createBrollPlanService({
       alignment: JSON.parse(JSON.stringify(alignment)),
       usage: null, error: null, manualChanges: 0, replacesPlanId: replacePlanId
     };
+    checkPlanningSlot(assemblyToken,context.snapshot.target.projectFile);
+    if (assemblyToken) assemblyOwners.set(plan,assemblyToken);
     const previousLatestId = latestId;
     plans.set(id, plan);
     latestId = id;

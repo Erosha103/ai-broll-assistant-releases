@@ -48,12 +48,28 @@ for (const code of ["REFERENCE_INPUT","REFERENCE_STORAGE","REFERENCE_MEDIA","REF
 for (const code of ["MOTION_AUDIT_FAILED","MOTION_CHECK_EVIDENCE","MOTION_CHECK_SESSION","MOTION_CHECK_EXPIRED",
   "MOTION_ROLLBACK_FAILED","MOTION_SCENE_MISSING"]) codes.add(code);
 codes.add("MOTION_KNOWLEDGE_INVALID");
+for (const code of (
+  "AE_ERROR HOST_ERROR INVALID_COMPOSITION INVALID_TARGET TARGET_LAYER_CHANGED SPEECH_TARGET_CHANGED " +
+  "SPEECH_WORKSPACE_CHANGED SPEECH_RESTORING SPEECH_SELECTION_CHANGED SPEECH_CHOICE_REQUIRED " +
+  "SPEECH_DELETE_FAILED SPEECH_SAVE_DIALOG_MISSING SAVE_FAILED INVALID_SAVE_PATH " +
+  "SPEECH_TEXT_CHANGED SPEECH_BUSY SPEECH_LANGUAGE_REQUIRED SPEECH_TEXT_REQUIRED SPEECH_HELPER_INCOMPATIBLE " +
+  "SPEECH_SELECTION_INVALID SPEECH_JOB_MISSING JOB_NOT_FOUND SPEED_PAIR_CHANGED UNSUPPORTED_LAYER UNSUPPORTED_SOURCE " +
+  "LAYER_AUDIO_DISABLED LAYER_AUDIO_INACTIVE LAYER_OUTSIDE_COMPOSITION UNSUPPORTED_PROXY UNSUPPORTED_LOOP " +
+  "UNSUPPORTED_TIME_REMAP UNSUPPORTED_STRETCH UNSUPPORTED_FRAME_INTERPRETATION " +
+  "SESSION_PATH_UNAVAILABLE SESSION_FILE_SIZE CONNECTION_ERROR NO_AUDIO_STREAM NO_VIDEO_STREAM SOURCE_RANGE " +
+  "NO_LAYER_AUDIO INVALID_SOURCE_PATH INVALID_SOURCE INVALID_LAYER_TIME LAYER_OUTSIDE_COMP STREAM_OFFSET COMPLEX_SOURCE"
+).split(" ")) codes.add(code);
+operations.add("speech_source");
+stages.add("session_discovery");
+stages.add("session_owner");
+stages.add("session_launch");
 stages.add("attaching_knowledge");
 const motionSkills = new Set(["ae-shot-direction", "ae-frame-composition", "ae-information-design", "ae-native", "motion-timing"]);
 const areas = new Set(["speech", "broll", "connection", "codex", "runtime", "motion"]);
 const scriptNames = new Set(["index.html", "broll.js", "speech.js", "speech-speed.js", "captions.js", "cep-bridge.js", "panel.js", "launcher.js", "diagnostics.js"]);
 const rpcMethods = new Set(["initialize", "account/read", "config/read", "thread/start", "thread/read", "turn/start", "turn/interrupt", "model/list", "environment/list"]);
 scriptNames.add("motion.js");
+scriptNames.add("speech-layer.js");
 scriptNames.add("reference-learning.js");
 
 function localDay(date) {

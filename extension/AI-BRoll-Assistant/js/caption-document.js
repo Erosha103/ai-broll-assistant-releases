@@ -347,6 +347,9 @@
         function pushCue(id,text,a,b,spans) {
             a=Math.max(minFrame,a); b=Math.min(maxFrame,b);
             if(b<=a) return;
+            if (!alla && mode==="phrase" && text.split("\n").some(function(row){
+                return row.length>limit && /\s/.test(row.trim());
+            })) error("Текст не помещается в выбранную ширину. Увеличьте ширину или разделите реплику: "+text);
             var prev=cues[cues.length-1];
             if(prev && prev.b>a) error("Реплики пересекаются: "+text);
             if(prev && options.hold && a-prev.b<=Math.round(.35*fps)) prev.b=a;
@@ -403,6 +406,34 @@
                 else out[k] += (out[k] ? " " : "") + w;
             });
             return out.join("\n");
+        }
+        // An incomplete phrase has real phrase bounds, but only some usable
+        // internal cuts. Never assign an estimated time to a missing word.
+        function partialPhrase(words,p) {
+            if (!words.length) return;
+            var planner=linePlanner(words,limit,lines,function(s){return s.length;});
+            var n=words.length, cuts=[], frames=words.map(function(w,i){
+                return i===0 ? Math.round(p.start*fps) : Number.isFinite(w.start) ? Math.round(w.start*fps) : null;
+            });
+            frames[n]=Math.round(p.end*fps);
+            cuts[n]={pages:0};
+            for(var i=n-1;i>=0;i--) {
+                if(frames[i]===null || frames[i]<frames[0] || frames[i]>=frames[n]) continue;
+                var layouts=planner.layouts(i,Math.min(n,i+limit*lines));
+                for(var j=layouts.length-1;j>=0;j--) {
+                    var next=i+j+1, layout=layouts[j];
+                    if(!layout || !cuts[next] || frames[next]<=frames[i] ||
+                        layout.text.split("\n").some(function(row){return row.length>limit && /\s/.test(row.trim());})) continue;
+                    if(!cuts[i] || cuts[next].pages+1<cuts[i].pages)
+                        cuts[i]={next:next,text:layout.text,pages:cuts[next].pages+1};
+                }
+            }
+            if(!cuts[0]) error("Проверьте время фразы или увеличьте ширину субтитров. Нет надёжной границы для разбивки: "+p.text);
+            for(var at=0;at<n;at=cuts[at].next) {
+                var cut=cuts[at];
+                add("w"+words[at].first+"-"+words[cut.next-1].last,cut.text,
+                    at===0 ? p.start : words[at].start,cut.next===n ? p.end : words[cut.next].start);
+            }
         }
         var pending=[];
         function flushTimed() {
@@ -498,8 +529,9 @@
                     warnings.push("Без времени: " + untimed.map(function (w) { return w.text; }).join(" "));
                     if (mode !== "phrase" || !Number.isFinite(p.start) || !Number.isFinite(p.end))
                         error("Проверьте время фразы в разделе «Речь»: " + p.text);
+                    if (!alla) { partialPhrase(displayed,p); return; }
                     var plain=displayed.map(function(t){return t.text;}).join(" ");
-                    if(plain) add("w"+displayed[0].first+"-"+(hi-1), alla ? plain : wrap(plain),
+                    if(plain) add("w"+displayed[0].first+"-"+(hi-1), plain,
                         displayed[0].first<lo ? displayed[0].start : p.start,p.end);
                     return;
                 }

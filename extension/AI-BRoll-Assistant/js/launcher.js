@@ -9,6 +9,7 @@
     var lastProgress = null;
     var checkingConnection = false;
     var nextAutomaticAttempt = 0;
+    var waitingForOwner = null;
 
     function el(id) { return document.getElementById(id); }
     function connection(message, connected) {
@@ -139,24 +140,6 @@
         } catch (_) { return { code: "SESSION_FILE_JSON", error: "Файл сеанса Helper содержит некорректный JSON." }; }
         return { code: "SESSION_FILE_INVALID", error: "Файл сеанса Helper содержит некорректные параметры подключения." };
     }
-    // Store updates replace the versioned application folder. Resolve only
-    // the same signed package family if its previously selected path vanished.
-    async function refreshDesktopCli(modules, config) {
-        var file = config.codexPath || "";
-        var packaged = /[\\/]WindowsApps[\\/]OpenAI\.Codex_[\d.]+_(?:x64|arm64)__2p2nqsd0c76g0[\\/]app[\\/]resources[\\/]codex\.exe$/i;
-        if (!packaged.test(file) || modules.fs.existsSync(file)) return;
-        var system = modules.process.env.SystemRoot;
-        if (!system || !modules.path.isAbsolute(system)) return;
-        var ps = modules.path.join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-        var query = "(Get-AppxPackage -Name OpenAI.Codex | Where-Object PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' | Select-Object -First 1).InstallLocation";
-        var folder = await new Promise(function(resolve) {
-            modules.childProcess.execFile(ps, ["-NoProfile","-NonInteractive","-Command",query],
-                { windowsHide:true, timeout:5000, shell:false, encoding:"utf8" },
-                function(error, stdout) { resolve(error ? "" : stdout.trim()); });
-        });
-        var next = modules.path.join(folder, "app", "resources", "codex.exe");
-        if (modules.path.isAbsolute(next) && packaged.test(next) && modules.fs.existsSync(next)) config.codexPath = next;
-    }
     function childEnvironment(modules, config) {
         var source = modules.process.env;
         var names = ["SystemRoot", "WINDIR", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
@@ -166,11 +149,41 @@
         names.forEach(function (name) { if (source[name]) { result[name] = source[name]; } });
         if (source.Path || source.PATH) { result.Path = source.Path || source.PATH; }
         if (config && modules.path.isAbsolute(config.codexPath || "") &&
-                /\.(exe|cmd)$/i.test(config.codexPath) && modules.fs.existsSync(config.codexPath)) {
+                /\.(exe|cmd)$/i.test(config.codexPath) &&
+                (modules.fs.existsSync(config.codexPath) || window.AIBrollDesktopCli.isDesktop(config.codexPath))) {
             result.AIBROLL_CODEX_PATH = config.codexPath;
         }
         return result;
     }
+    // Keep microphone activation in the local CEP UI. There is deliberately
+    // no HTTP endpoint that can turn on the editor's microphone.
+    window.AIBrollWindowsAudio = {
+        available: function () {
+            try { return nodeModules().process.platform === "win32"; }
+            catch (_) { return false; }
+        },
+        open: function (probe) {
+            var modules = nodeModules();
+            var root = modules.path.dirname(launcherConfig(modules).helperScriptPath);
+            var python = modules.path.join(root, ".venv", "Scripts", "python.exe");
+            var recorder = modules.path.join(root, "speech", "microphone.py");
+            if (!modules.fs.existsSync(python) || !modules.fs.existsSync(recorder)) {
+                throw new Error("Обновите Helper и установите локальное распознавание речи для диктовки.");
+            }
+            return modules.childProcess.spawn(python, ["-I", "-B", "-S", recorder, probe === true ? "--probe" : "--dictate"], {
+                cwd: root, windowsHide: true, shell: false, env: childEnvironment(modules),
+                stdio: ["pipe", "pipe", "ignore"]
+            });
+        },
+        settings: function (sound, failure) {
+            try {
+                var modules = nodeModules();
+                var explorer = modules.path.join(modules.process.env.SystemRoot, "explorer.exe");
+                modules.childProcess.spawn(explorer, [sound ? "ms-settings:sound" : "ms-settings:privacy-microphone"],
+                    { shell: false, stdio: "ignore", windowsHide: true }).on("error", failure);
+            } catch (_) { failure(); }
+        }
+    };
     async function connectSession(session) {
         var health = await AIBrollHelper.connectToken(session.token);
         showKeyState(health.keyConfigured === true);
@@ -203,6 +216,12 @@
     }
     async function trySession(modules, pid) {
         var result = readSession(modules, pid);
+        // The socket owner publishes two records. Either may be replaced first.
+        // A shared pointer for a different PID is never a fallback.
+        if (pid && result.code === "SESSION_FILE_MISSING") {
+            var pointer = readSession(modules);
+            if (pointer.session && pointer.session.pid === pid) { result = pointer; pid = null; }
+        }
         if (!result.session) { return result; }
         try {
             await connectSession(result.session);
@@ -216,9 +235,9 @@
             return { code: code, error: sessionConnectionError(error), session: result.session };
         }
     }
-    function recordConnection(modules, session, status, pid) {
+    function recordConnection(modules, session, status, pid, stage) {
         if (status !== "connected" && window.AIBrollDiagnostics) {
-            window.AIBrollDiagnostics.write("helper_connect", "error", { code: status });
+            window.AIBrollDiagnostics.write("helper_connect", "error", { code: status, stage: stage });
         }
         // No credentials, response bodies or project data. This makes a CEP-only
         // mismatch diagnosable without exposing the local session token.
@@ -238,9 +257,11 @@
     }
     async function waitForSession(modules, occupied, pid) {
         var deadline = Date.now() + 10000;
+        var refused = 0;
         var lastError = "Файл сеанса Helper ещё не создан.";
         var lastResult = null;
         for (var i = 0; i < 40; i += 1) {
+            if (AIBrollHelper.isConnected()) { return; }
             var result = await trySession(modules, pid);
             if (result.connected) { return; }
             lastResult = result;
@@ -249,16 +270,28 @@
             if (i % 4 === 0) {
                 try {
                     var owner = discoveryPid(await AIBrollHelper.requestJson("/health", { anonymous: true, timeout: 1500 }));
-                    if (owner) { pid = owner; }
-                } catch (_) { /* Continue the bounded startup wait. */ }
+                    pid = owner;
+                    refused = 0;
+                } catch (error) {
+                    // A previous Helper can exit during discovery. Only two
+                    // explicit loopback refusals allow a launch in this attempt.
+                    refused = error.refused ? refused + 1 : 0;
+                    if (occupied && refused >= 2) { return "released"; }
+                }
             }
             await delay(250);
         }
         // Record the missing/unreadable process-specific file too. Otherwise a
         // stale diagnostic from the shared pointer hides the actual failure.
         recordConnection(modules, lastResult && lastResult.session,
-            lastResult && lastResult.code || "CONNECTION_ERROR", pid);
-        var failure = new Error((occupied ? "Helper запущен, но подключение не установлено: "
+            lastResult && lastResult.code || "CONNECTION_ERROR", pid,
+            !occupied ? "session_launch" : pid ? "session_owner" : "session_discovery");
+        if (occupied && lastResult && lastResult.code === "SESSION_FILE_MISSING") {
+            waitingForOwner = { pid: pid };
+            lastError += " " + (pid ? "Helper (PID " + pid + ") отвечает" : "Порт 49361 занят, версия Helper не подтверждена") +
+                ". Проверьте, что AE и Helper запущены в одном профиле Windows. Если у вас открыт Helper, введите его временный код в разделе «Подключение».";
+        }
+        var failure = new Error((occupied ? "Подключение не установлено: "
             : "Не удалось подключиться после запуска Helper: ") + lastError);
         failure.code = lastResult && lastResult.code;
         throw failure;
@@ -268,8 +301,23 @@
         checkingConnection = true;
         try {
             if (AIBrollHelper.isConnected()) {
+                var published;
+                try { published = readSession(nodeModules()).session; } catch (_) {}
+                if (published && await AIBrollHelper.refreshSession(published.token)) return;
                 await AIBrollHelper.requestJson("/health", { timeout: 3000 });
-            } else { await autoConnect(); }
+            } else {
+                // Keep watching a live owner without starting another 40-read
+                // loop or overwriting the actionable message every few seconds.
+                if (waitingForOwner) {
+                    var modules = nodeModules(), pid = waitingForOwner.pid;
+                    var health = await AIBrollHelper.requestJson("/health", { anonymous: true, timeout: 1500 });
+                    if (pid === discoveryPid(health) && readSession(modules, pid).code === "SESSION_FILE_MISSING") {
+                        var shared = pid && readSession(modules).session;
+                        if (!shared || shared.pid !== pid) { return; }
+                    }
+                }
+                await autoConnect();
+            }
         } catch (_) {
             // Restore the session only; never replay a download, model request
             // or an AE command whose outcome may be unknown after a restart.
@@ -278,6 +326,7 @@
     }
     async function autoConnect() {
         if (starting) { return; }
+        waitingForOwner = null;
         starting = true;
         el("autoConnectButton").disabled = true;
         connection("Подключаем Helper…", false);
@@ -291,15 +340,18 @@
                 var health = await AIBrollHelper.requestJson("/health", { anonymous: true, timeout: 1500 });
                 pid = discoveryPid(health);
                 occupied = true;
-            } catch (_) { /* port is free */ }
+            } catch (probe) {
+                if (!probe.refused) { throw probe; }
+            }
             if (occupied) {
                 // listen() can answer before the atomic session write finishes.
                 // Re-read the file without starting or stopping another process.
-                await waitForSession(modules, true, pid);
-                return;
+                if (await waitForSession(modules, true, pid) !== "released") { return; }
+                pid = null;
             }
+            if (AIBrollHelper.isConnected()) { return; }
             var config = launcherConfig(modules);
-            await refreshDesktopCli(modules, config);
+            config.codexPath = await window.AIBrollDesktopCli.resolve(modules, config.codexPath);
             var journal = window.AIBrollDiagnostics;
             var launchId = journal && journal.operationId();
             if (journal) journal.write("helper_start", "started", { operationId: launchId });
@@ -331,7 +383,7 @@
             catch (_) { /* The startup wait below also handles late publication. */ }
             await waitForSession(modules, false, pid);
         } catch (error) {
-            nextAutomaticAttempt = Date.now() + 10000;
+            nextAutomaticAttempt = waitingForOwner ? 0 : Date.now() + 10000;
             connection(formatError(error), false);
             providerStatus("Helper: ошибка подключения · Magnific: ожидает", "error");
             reportError(formatError(error), "connectionTitle", error.code);
@@ -468,6 +520,7 @@
         });
         el("topBarProgress").addEventListener("click", goToError);
         window.addEventListener("aibroll:connected", function () {
+            waitingForOwner = null;
             el("checkCodexConnection").disabled = codexChecking;
             clearError("connection");
             providerStatus("Helper: подключён · Magnific: проверяем сохранённый ключ…", "attention");

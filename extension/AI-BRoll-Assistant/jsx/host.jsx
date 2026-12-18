@@ -323,9 +323,14 @@
 
     // Validate a file-backed speech layer without depending on timeline selection.
     // The existing selected-layer workflow and planned insertions use the same rules.
+    function standaloneSpeechAudio(layer) {
+        var src=layer.source;
+        return src instanceof FootageItem && !src.hasVideo && src.hasAudio && src.file &&
+            /\.(wav|mp3)$/i.test(src.file.name) && !speedAudioTag(layer);
+    }
     function speechLayerDetails(comp, layer) {
             if (!(layer instanceof AVLayer) || !(layer.source instanceof FootageItem)) {
-                fail("UNSUPPORTED_LAYER", "Выделенный слой должен ссылаться на локальный видеофайл, а не на композицию, текст или фигуру.");
+                fail("UNSUPPORTED_LAYER", "Выберите слой локального видео, WAV или MP3.");
             }
             var source = layer.source;
             if (source.footageMissing) {
@@ -335,18 +340,19 @@
             // Checking this property avoids depending on ExtendScript's instanceof
             // behavior for host objects while still excluding solids and placeholders.
             var sourceFile = source.file;
-            if (!sourceFile || !source.mainSource || source.mainSource.isStill ||
-                    !source.hasVideo || !positiveFinite(source.duration)) {
-                fail("UNSUPPORTED_SOURCE", "Для анализа нужен видеослой с обычным файловым источником MP4, MOV или M4V.");
+            var audioOnly=standaloneSpeechAudio(layer);
+            if (!sourceFile || !source.mainSource || (!audioOnly && (source.mainSource.isStill || !source.hasVideo)) ||
+                    !positiveFinite(source.duration)) {
+                fail("UNSUPPORTED_SOURCE", "Для анализа нужен слой MP4, MOV, M4V, WAV или MP3.");
             }
             if (!(sourceFile instanceof File) || !sourceFile.exists || sourceFile.length <= 0) {
                 fail("SOURCE_MISSING", "Исходный файл выбранного слоя отсутствует или пуст.");
             }
-            if (!/\.(mp4|mov|m4v)$/i.test(sourceFile.name)) {
-                fail("UNSUPPORTED_SOURCE", "Пока поддерживаются локальные видеофайлы MP4, MOV и M4V.");
+            if (!audioOnly && !/\.(mp4|mov|m4v)$/i.test(sourceFile.name)) {
+                fail("UNSUPPORTED_SOURCE", "Поддерживаются локальные файлы MP4, MOV, M4V, WAV и MP3.");
             }
             if (!source.hasAudio || !layer.hasAudio) {
-                fail("NO_SOURCE_AUDIO", "В выбранном видео нет звуковой дорожки. Если речь находится в отдельном аудиослое, этот режим пока не подходит.");
+                fail("NO_SOURCE_AUDIO", "В выбранном файле нет звуковой дорожки. Выберите слой с речью, WAV или MP3.");
             }
             var pair = speedPair(comp, layer);
             var map = pair ? checkedSpeedAudio(comp, layer, pair) : null;
@@ -368,7 +374,7 @@
             if (typeof layer.stretch !== "number" || !isFinite(layer.stretch) || layer.stretch <= 0) {
                 fail("UNSUPPORTED_STRETCH", "Обратное или некорректное воспроизведение слоя пока не поддерживается.");
             }
-            if (typeof source.mainSource.conformFrameRate === "number" &&
+            if (!audioOnly && typeof source.mainSource.conformFrameRate === "number" &&
                     source.mainSource.conformFrameRate > 0 &&
                     Math.abs(source.mainSource.conformFrameRate - source.mainSource.nativeFrameRate) > 0.001) {
                 fail("UNSUPPORTED_FRAME_INTERPRETATION", "Частота кадров исходника изменена через Interpret Footage. Для точных таймкодов используйте исходник без такого изменения.");
@@ -388,9 +394,12 @@
             // verified keyframes into the same clock used for normal footage.
             var stretch = map ? (map.to - map.from) * 100 / (map.sourceTo - map.sourceFrom) : layer.stretch;
             var startTime = map ? map.from - map.sourceFrom * stretch / 100 : layer.startTime;
+            var sourceVersion=String(sourceFile.length)+"/"+(sourceFile.modified ? sourceFile.modified.getTime() : 0);
             return {
                 ok: true,
                 composition: compositionContext(comp),
+                speechStamp:toJSON([layer.id,source.id,sourceFile.fsName,sourceVersion,source.duration,startTime,
+                    layer.inPoint,layer.outPoint,stretch,pair ? pair.audio.id : 0,pair ? pair.take : ""]),
                 layer: {
                     index: layer.index,
                     id: layer.id,
@@ -398,6 +407,7 @@
                     sourceItemId: source.id,
                     sourceName: source.name,
                     sourcePath: sourceFile.fsName,
+                    sourceVersion:sourceVersion,
                     sourceDurationSeconds: source.duration,
                     startTime: startTime,
                     inPoint: layer.inPoint,
@@ -421,10 +431,10 @@
     function selectedSpeechLayer(comp) {
         var selected = comp.selectedLayers;
         if (selected.length === 0) {
-            fail("NO_LAYER_SELECTED", "Выделите на таймлайне один видеослой с речью.");
+            fail("NO_LAYER_SELECTED", "Выделите на таймлайне один слой с речью.");
         }
         if (selected.length !== 1) {
-            fail("MULTIPLE_LAYERS_SELECTED", "Для анализа речи выделите только один видеослой.");
+            fail("MULTIPLE_LAYERS_SELECTED", "Для анализа речи выделите только один слой.");
         }
         return speechLayerDetails(comp, selected[0]);
     }
@@ -440,17 +450,26 @@
     }
     $.aiBroll.getSpeechLayers = function () {
         return respond(function () {
-            var comp=activeComp(), rows=[],reason="";
+            var comp=activeComp(), rows=[],reason="",reasonCode="";
             for(var i=1;i<=comp.numLayers;i++){
                 var l=comp.layer(i);
-                if(!(l instanceof AVLayer) || !(l.source instanceof FootageItem) || !l.source.hasVideo ||
-                        l.source.mainSource.isStill || /^AI_BROLL_COMMAND_ID:/.test(String(l.comment||""))) continue;
+                if(!(l instanceof AVLayer) || !(l.source instanceof FootageItem) ||
+                        ((!l.source.hasVideo || l.source.mainSource.isStill) && !standaloneSpeechAudio(l)) ||
+                        /^AI_BROLL_COMMAND_ID:/.test(String(l.comment||""))) continue;
                 try{
-                    var d=speechLayerDetails(comp,l).layer;
-                    rows.push({id:d.id,index:i,name:d.name,sourceId:d.sourceItemId,source:d.sourceName});
-                }catch(e){if(!reason && l.source.hasAudio)reason=e.message || "";}
+                    var info=speechLayerDetails(comp,l), d=info.layer;
+                    rows.push({id:d.id,index:i,name:d.name,sourceId:d.sourceItemId,source:d.sourceName,
+                        selected:l.selected===true,audioOnly:!d.sourceHasVideo,
+                        timing:[info.speechStamp,comp.duration,comp.frameDuration]});
+                }catch(e){
+                    // Prefer an actionable issue on a video with audio over a silent clip.
+                    if(!reason || (reasonCode==="NO_SOURCE_AUDIO" && l.source.hasAudio)){
+                        reason=e.message || "";
+                        reasonCode=e.code || "AE_ERROR";
+                    }
+                }
             }
-            return {ok:true,compId:comp.id,projectFile:app.project.file?app.project.file.fsName:"",rows:rows,reason:reason};
+            return {ok:true,compId:comp.id,projectFile:app.project.file?app.project.file.fsName:"",rows:rows,reason:reason,reasonCode:reasonCode};
         });
     };
     $.aiBroll.getSelectedSpeechLayer = function (compId,project,id,sourceId) {
@@ -463,11 +482,29 @@
     // Read only. Restoring speech belongs to the active saved composition,
     // independent of whichever layer AE selected after a B-roll insertion.
     // An unsaved project has no durable identity and must not share a cache.
+    // Item IDs can repeat across projects. Keep a live reference only for
+    // the transition from an untitled project to its first saved file.
+    var temporaryComp = null, temporaryId = "", firstFile = "";
+    function sameTemporaryComp(comp) {
+        // AE can throw even on equality checks against a closed project's item.
+        try {
+            return (typeof isValid !== "function" || isValid(temporaryComp)) && temporaryComp === comp;
+        } catch (_) { return false; }
+    }
     $.aiBroll.getSpeechWorkspaceContext = function () {
         return respond(function () {
-            var composition = compositionContext(activeComp());
+            var comp = activeComp(), composition = compositionContext(comp);
+            if (temporaryId && ((firstFile && firstFile !== composition.projectFile) || !sameTemporaryComp(comp))) {
+                temporaryComp = null; temporaryId = ""; firstFile = "";
+            }
+            if (!composition.projectFile && !temporaryId) {
+                temporaryComp = comp;
+                temporaryId = String(new Date().getTime()) + "-" + String(Math.random());
+            }
+            if (temporaryId && composition.projectFile) firstFile = composition.projectFile;
             return {
                 ok: true,
+                temporaryId: temporaryId,
                 target: composition.projectFile ? {
                     projectFile: composition.projectFile,
                     compositionId: composition.compId
@@ -710,6 +747,7 @@
         var layer = pinned || speedSelectedVideo(comp, false);
         if (!layer) fail("NO_LAYER_SELECTED", "Выделите один видеослой с речью.");
         var selection = speechLayerDetails(comp, layer);
+        if(!selection.layer.sourceHasVideo) fail("UNSUPPORTED_SOURCE","WAV и MP3 доступны для речи и субтитров. Для ускорения выберите видео.");
         var pair = speedPair(comp, layer);
         var blocked = "";
         if (!selection.composition.projectFile) blocked = "Сохраните проект After Effects.";
@@ -970,6 +1008,7 @@
 
     function plannedContext(comp, speechLayer) {
         var selection = speechLayerDetails(comp, speechLayer);
+        if(!selection.layer.sourceHasVideo) fail("UNSUPPORTED_SOURCE","Для плана B-roll выберите видеослой. Для WAV и MP3 доступны речь и субтитры.");
         var layers = codexLayerSummaries(comp);
         var markers = codexMarkerSummaries(comp);
         return {
@@ -1189,6 +1228,365 @@
         webTransform(layer,[0,0],[0,0],[100,100]);
     }
 
+    // A presentation comp leaves the original scene, animation, timing and command ID intact.
+    var chatTag="AI-BRoll/ChatLayout/1/";
+    function chatMaster(id,file){
+        var comp=activeComp();
+        if(!app.project.file || app.project.file.fsName!==file || comp.id!==Number(id))
+            fail("CHAT_CHANGED","Вернитесь к исходной композиции.");
+        return comp;
+    }
+    // Each CEP evaluation creates its own undo entry, even for a single
+    // Apply click. Name each outer group and only undo a matching menu item.
+    var chatLabel="",lastPlacement=null;
+    $.aiBroll.chatGroup=function(id,file,label,run){
+        return respond(function(){
+            chatMaster(id,file);
+            if(!/^BR-[a-z0-9]{12}-[0-9]+$/.test(label))fail("CHAT_GROUP","Неизвестная группа правок.");
+            var result,prior=app.project.revision;
+            app.beginUndoGroup(label);
+            chatLabel=label;
+            try{result=run();}finally{chatLabel="";app.endUndoGroup();}
+            return {ok:true,reply:result,changed:app.project.revision!==prior || !!(lastPlacement && lastPlacement.label===label)};
+        });
+    };
+    function chatUndoCommand(label){
+        var prefixes=["Undo ","Undo: ","Undo Script: ","Отменить ","Отменить: ","Отменить действие «"];
+        for(var i=0;i<prefixes.length;i++){
+            var cmd=app.findMenuCommandId(prefixes[i]+label+(i===5?"»":""));
+            if(cmd>0)return cmd;
+        }
+        return 0;
+    }
+    $.aiBroll.chatUndo=function(id,file,label,single){
+        return respond(function(){
+            var master=chatMaster(id,file);
+            if(!/^BR-[a-z0-9]{12}-[0-9]+$/.test(label))fail("CHAT_GROUP","Неизвестная группа правок.");
+            if(single==="1" && lastPlacement && lastPlacement.label===label && lastPlacement.master===master)
+                return restorePlacement(master,lastPlacement);
+            var cmd=chatUndoCommand(label);
+            if(!cmd)fail("CHAT_UNDO_CHANGED","В истории AE поверх правки есть другое действие или запись недоступна. Проверьте Edit → Undo. Чужие действия не отменены.");
+            app.executeCommand(cmd);
+            if(chatUndoCommand(label))fail("CHAT_UNDO_UNKNOWN","Проверьте результат отмены в AE.");
+            return {ok:true};
+        });
+    };
+    function chatScan(comp,speaker){
+        var overlays={},list=[],rows=[],i,l,source,tag,cmd,kind,media,split,overlay,r;
+        var stamp=[comp.id,comp.width,comp.height,comp.duration,comp.frameDuration,comp.pixelAspect];
+        for(i=1;i<=comp.numLayers;i++){
+            l=comp.layer(i);source=l.source;tag=String(l.comment||"");
+            if(l.id===speaker && source)stamp.push([l.id,source.id,l.inPoint,l.outPoint,l.startTime,l.stretch,l.enabled]);
+            if(tag.indexOf(chatTag)===0 && source instanceof CompItem && source.comment===tag){
+                var key=tag.substring(chatTag.length);
+                if(overlays[key])fail("CHAT_CHANGED","В композиции дубли раскладки. Проверьте слои 50/50.");
+                overlays[key]=l;continue;
+            }
+            if(!source || !l.enabled)continue;
+            cmd=/^AI_BROLL_COMMAND_ID:([A-Za-z0-9_-]{8,80})$/.exec(tag);
+            if(cmd)kind="media";
+            else if(tag.indexOf("AI-BRoll/Motion/1/overlay/")===0 && source instanceof CompItem &&
+                String(source.comment).indexOf("AI-BRoll/Motion/1/scene/")===0)kind="motion";
+            else continue;
+            media=cmd && splitMedia(source,cmd[1]);
+            split=!!media || (kind==="motion" && source.numLayers>0 && source.layer(1).comment==="AI-BRoll/Motion/1/presenter");
+            list.push({layer:l,media:media,nativeSplit:split,kind:kind});
+        }
+        list.sort(function(a,b){return a.layer.inPoint-b.layer.inPoint || a.layer.id-b.layer.id;});
+        for(i=0;i<list.length;i++){
+            r=list[i];l=r.layer;overlay=overlays[l.id];r.overlay=overlay;
+            r.split=overlay && overlay.enabled?!r.nativeSplit:r.nativeSplit;
+            stamp.push([l.id,l.source.id,l.startTime,l.inPoint,l.outPoint,l.stretch,l.locked,r.nativeSplit,
+                overlay?[overlay.id,overlay.enabled,overlay.source.id,overlay.inPoint,overlay.outPoint,overlay.locked]:0]);
+            rows.push({card:i+1,id:l.id,kind:r.kind,split:r.split,start:l.inPoint,end:l.outPoint,
+                width:l.source.width,height:l.source.height,legacy:!!(r.split && chatLegacy(r))});
+        }
+        return {list:list,data:{ok:true,rows:rows,token:toJSON(stamp)}};
+    }
+    // Measure the visible parts of a native scene at several instants, keeping
+    // every animated parent and its descendants together. The full-frame base
+    // is independent of the foreground and must never dictate its scale.
+    var chatFitTag="AI-BRoll/ChatFit/2/";
+    function chatMeasure(scene,area){
+        var w=scene.width,groups={},rows=[],i,j,root,layer,b,t,g,small=0,clipped=0,texts=0,span=0;
+        var times=[0,.08,.18,.27,.36,.45,.54,.63,.72,.81,.9,1],last=Math.max(0,scene.duration-scene.frameDuration);
+        var frames=[],heights=0;
+        for(j=0;j<times.length;j++)frames.push({time:last*times[j],top:area,bottom:0});
+        for(i=1;i<=scene.numLayers;i++){
+            layer=scene.layer(i);
+            if(!layer.enabled || layer.guideLayer || !(layer instanceof TextLayer || layer instanceof ShapeLayer))continue;
+            root=layer;
+            while(root.parent)root=root.parent;
+            var isText=layer instanceof TextLayer,readable=0,partial=0,tiny=0;
+            for(j=0;j<times.length;j++){
+                t=last*times[j];
+                if(t<layer.inPoint || t>=layer.outPoint || layer.transform.opacity.valueAtTime(t,false)<12)continue;
+                b=chatMotion.bounds(layer,t);
+                if(b[2]<=0 || b[0]>=w || b[3]<=0 || b[1]>=area || b[2]<=b[0] || b[3]<=b[1])continue;
+                if(!isText && b[0]<=1 && b[1]<=1 && b[2]>=w-1 && b[3]>=area-1)continue;
+                if(isText && j>0 && j<times.length-1 && layer.transform.opacity.valueAtTime(t,false)>70){
+                    texts++;
+                    if(b[3]-b[1]<w*.024)tiny++;
+                    else if(b[0]<-2 || b[1]<-2 || b[2]>w+2 || b[3]>area+2)partial++;
+                    else readable++;
+                }
+                frames[j].top=Math.min(frames[j].top,Math.max(0,b[1]));
+                frames[j].bottom=Math.max(frames[j].bottom,Math.min(area,b[3]));
+                heights=Math.max(heights,frames[j].bottom-frames[j].top);
+                g=groups[root.index];
+                if(!g){
+                    g={root:root,x:w,y:area,right:0,bottom:0};groups[root.index]=g;rows.push(g);
+                }
+                g.x=Math.min(g.x,Math.max(0,b[0]));g.y=Math.min(g.y,Math.max(0,b[1]));
+                g.right=Math.max(g.right,Math.min(w,b[2]));g.bottom=Math.max(g.bottom,Math.min(area,b[3]));
+            }
+            if(!readable && tiny)small++;
+            if(!readable && partial)clipped++;
+        }
+        rows.sort(function(a,b){return a.y-b.y;});
+        var bands=[];
+        for(i=0;i<rows.length;i++){
+            g=rows[i];
+            var tail=bands[bands.length-1];
+            if(!tail || g.y>tail.bottom+area*.01){
+                tail={top:g.y,bottom:g.bottom,roots:[]};bands.push(tail);
+            }
+            tail.bottom=Math.max(g.bottom,tail.bottom);tail.roots.push(g.root);
+        }
+        if(rows.length){
+            var left=w,right=0;
+            for(i=0;i<rows.length;i++){left=Math.min(left,rows[i].x);right=Math.max(right,rows[i].right);}
+            span=(right-left)/w;
+        }
+        return {bands:bands,span:span,small:small,clipped:clipped,texts:texts,frames:frames,maxHeight:heights};
+    }
+    function chatReframe(scene,area){
+        var originalHeight=scene.height,w=scene.width,analysis=chatMeasure(scene,originalHeight),bands=analysis.bands;
+        if(!bands.length)fail("CHAT_EMPTY","В Motion нет видимых элементов для адаптации. Проверьте исходную сцену.");
+        var i,j,g,occupied=0,gap=Math.min(area*.038,area*.16/bands.length);
+        for(i=0;i<bands.length;i++)occupied+=bands[i].bottom-bands[i].top;
+        var zoom=Math.min(.975,(area*.93-gap*(bands.length-1))/occupied);
+        var y=(area-occupied*zoom-gap*(bands.length-1))/2;
+        scene.height=area;
+        for(i=0;i<bands.length;i++){
+            g=bands[i];
+            var move=scene.layers.addShape();
+            move.name="Адаптация · группа "+(i+1);
+            move.comment=chatFitTag+"group";
+            move.moveToEnd();
+            webTransform(move,[w/2,g.top],[w/2,y],[zoom*100,zoom*100]);
+            if(bands.length===1 && zoom<.83 && analysis.maxHeight>0){
+                // A scrolling page needs a travelling viewport. For other
+                // moving groups follow only when a static fit wastes space.
+                var track=g.roots[0].transform.position,end=scene.duration-scene.frameDuration;
+                var from=track.valueAtTime(0,false)[1],travel=track.valueAtTime(end,false)[1]-from;
+                var scrolling=g.roots.length===1 && Math.abs(travel)>originalHeight*.28 &&
+                    analysis.maxHeight>originalHeight*.9 && g.roots[0].comment.indexOf("/null")>0;
+                var fit=scrolling ? .88:Math.min(.95,area*.916/analysis.maxHeight);
+                if(fit>zoom*1.07){
+                    move.transform.scale.setValue(webNativeVector(move.transform.scale,[fit*100,fit*100],100));
+                    var pos=move.transform.position;
+                    for(var f=0;f<analysis.frames.length;f++){
+                        var frame=analysis.frames[f],dy;
+                        if(scrolling){
+                            var progress=Math.max(0,Math.min(1,(track.valueAtTime(frame.time,false)[1]-from)/travel));
+                            // Keep the opening heading readable, then follow
+                            // the page. Leave the last row above the seam.
+                            var u=Math.max(0,Math.min(1,(progress-.13)/.87));
+                            var shift=area-fit*originalHeight;
+                            dy=(travel<0?u:1-u)*shift+(travel<0?1:-1)*area*.072;
+                        }else{
+                            var low=area*.04-(frame.top-g.top)*fit,high=area*.96-(frame.bottom-g.top)*fit;
+                            dy=Math.max(low,Math.min(high,(area-occupied*fit)/2));
+                        }
+                        pos.setValueAtTime(frame.time,webNativeVector(pos,[w/2,dy],0));
+                        pos.setSpatialAutoBezierAtKey(pos.numKeys,false);
+                        var tangent=webNativeVector(pos,[0,0],0);
+                        pos.setSpatialTangentsAtKey(pos.numKeys,tangent,tangent);
+                    }
+                }
+            }
+            for(j=0;j<g.roots.length;j++)g.roots[j].setParentWithJump(move);
+            y+=(g.bottom-g.top)*zoom+gap;
+        }
+        return zoom;
+    }
+    function chatFitSource(r,source){
+        return r.kind==="motion" && !r.nativeSplit && source instanceof CompItem &&
+            source.comment===chatFitTag+r.layer.source.id;
+    }
+    function chatAdapt(comp,r,media,created,edits){
+        var source=r.layer.source,w=comp.width,area=Math.floor(comp.height/2);
+        var old=media.transform,backup={layer:media,source:media.source,anchor:old.anchorPoint.value,
+            position:old.position.value,scale:old.scale.value};
+        if(edits)edits.push(backup);
+        if(r.kind==="motion"){
+            var fitted=source.duplicate();created.push(fitted);
+            fitted.comment=chatFitTag+source.id;fitted.name="50/50 · "+source.name;
+            chatReframe(fitted,area);
+            media.replaceSource(fitted,false);
+            webTransform(media,[0,0],[0,0],[100,100]);
+        }else{
+            // Preserve the site's camera path and its focal centre. The lower
+            // part is covered by the masked presenter above the media layer.
+            var k=Math.max(w*comp.pixelAspect/(source.width*source.pixelAspect),area/source.height);
+            webTransform(media,[source.width/2,source.height/2],[w/2,area/2],[100*k,100*k]);
+        }
+    }
+    function chatLegacy(r){
+        if(!r.overlay || r.nativeSplit)return false;
+        if(r.overlay.source.numLayers!==3 || r.overlay.source.usedIn.length!==1)return false;
+        var media=r.overlay.source.layer(2),source=r.layer.source;
+        if(!(source instanceof CompItem) || media.source!==source)return false;
+        var w=r.overlay.source.width,h=Math.floor(r.overlay.source.height/2);
+        var zoom=100*Math.min(w*r.overlay.source.pixelAspect/(source.width*source.pixelAspect),h/source.height);
+        return media.comment===chatTag+r.layer.id+":media" && !media.locked && webCleanLayer(media) &&
+            webStaticTransform(media,[source.width/2,source.height/2],[w/2,h/2],[zoom,zoom]);
+    }
+    function chatAudit(comp,scan,items,speaker){
+        var report={checked:0,split:0,adapted:0,review:[],small:[],clipped:[]};
+        for(var i=0;i<items.length;i++){
+            var n=Number(items[i]),r=scan.list[n-1],l=r.layer,o=r.overlay;
+            if(r.split)report.split++;
+            if(r.nativeSplit && r.split){
+                var presenter=l.source.layer(1);
+                if(!presenter.enabled || presenter.audioEnabled || !presenter.source ||
+                    (speaker>0 && presenter.source!==layerWithId(comp,speaker).source) ||
+                    (r.media && (!r.media.enabled || (r.media.hasAudio && r.media.audioEnabled))))
+                    report.review.push(n);
+                if(r.kind==="motion"){
+                    var original=chatMeasure(l.source,Math.floor(comp.height/2));
+                    if(original.small)report.small.push(n);
+                    if(original.clipped)report.clipped.push(n);
+                    if((!original.bands.length || original.small || original.clipped) &&
+                        report.review[report.review.length-1]!==n)report.review.push(n);
+                }
+            }
+            if(o && o.enabled){
+                var box=o.source,media=box.layer(r.nativeSplit?1:2);
+                if(!media.enabled || (media.hasAudio && media.audioEnabled) ||
+                    (media.source!==(r.media?r.media.source:l.source) && !chatFitSource(r,media.source)) ||
+                    o.transform.opacity.valueAtTime((l.inPoint+l.outPoint)/2,false)<99 ||
+                    o.transform.opacity.expressionError || Math.abs(o.inPoint-l.inPoint)>.0001 || Math.abs(o.outPoint-l.outPoint)>.0001 ||
+                    (r.split && !validSplitSpeaker(box,speaker,comp,l.inPoint,l.outPoint-l.inPoint)))
+                    fail("CHAT_CHANGED","Не прошла проверку видимость или синхронизация вставки №"+n+".");
+                if(chatFitSource(r,media.source)){
+                    if(media.source.height!==Math.floor(comp.height/2) || media.source.width!==comp.width)
+                        fail("CHAT_CHANGED","Неверный размер графики во вставке №"+n+".");
+                    var a=chatMeasure(media.source,media.source.height);
+                    if(!a.bands.length)fail("CHAT_EMPTY","После адаптации сцена №"+n+" пуста.");
+                    if(a.small)report.small.push(n);
+                    if(a.clipped)report.clipped.push(n);
+                    if(a.small || a.clipped || a.span<.57)report.review.push(n);
+                    report.adapted++;
+                }else if(r.split && media.source.width*media.transform.scale.value[0]/100*media.source.pixelAspect/comp.pixelAspect<comp.width-.5)
+                    report.review.push(n);
+            }
+            report.checked++;
+        }
+        return report;
+    }
+    function chatBox(comp,r,speaker,created){
+        var l=r.layer,start=l.inPoint,d=l.outPoint-start,w=comp.width,h=comp.height,cut=Math.floor(h/2);
+        var timing={startSeconds:start,endSeconds:l.outPoint,durationSeconds:d};
+        var tag=chatTag+l.id,box=r.nativeSplit ?
+            app.project.items.addComp("Полный кадр · "+l.id,w,h,comp.pixelAspect,d,comp.frameRate):
+            makeSplit(comp,layerWithId(comp,speaker),timing,"chat-"+l.id,"split",null);
+        if(!box)fail("CHAT_SPEAKER","Не удалось разместить спикера. Проверьте слой и его границы.");
+        created.push(box);box.comment=tag;
+        var source=r.media?r.media.source:l.source,media=addSplitMedia(box,source);
+        media.startTime=l.startTime-start;media.inPoint=0;media.outPoint=d;
+        var area=r.nativeSplit?h:cut,sw=source.width,sh=r.nativeSplit&&!r.media?cut:source.height;
+        var zoom=100*(source instanceof CompItem ? Math.min : Math.max)(w*comp.pixelAspect/(sw*source.pixelAspect),area/sh);
+        webTransform(media,[sw/2,sh/2],[w/2,area/2],[zoom,zoom]);
+        if(!r.nativeSplit && source instanceof CompItem)chatAdapt(comp,r,media,created,null);
+        if(r.nativeSplit&&!r.media){
+            // Keep only the original upper graphic, without the embedded presenter.
+            var mask=media.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"),shape=new Shape();
+            shape.vertices=[[0,0],[sw,0],[sw,sh],[0,sh]];shape.closed=true;
+            mask.property("ADBE Mask Shape").setValue(shape);
+        }
+        var bg=box.layers.addShape(),shapes=bg.property("ADBE Root Vectors Group");
+        shapes.addProperty("ADBE Vector Shape - Rect").property("ADBE Vector Rect Size").setValue([w,h]);
+        shapes.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([.06,.065,.075]);
+        bg.moveToEnd();
+        var outer=comp.layers.add(box);created.push(outer);outer.comment=tag;
+        setSplitLayer(outer,timing);outer.moveBefore(l);
+        // AE maintains this layer reference across reordering and clears it on deletion.
+        var control=outer.property("ADBE Effect Parade").addProperty("ADBE Layer Control");
+        control.name="AI B-roll source";control.property(1).setValue(l.index);
+        outer.property("ADBE Transform Group").property("ADBE Opacity").expression=
+            'var src=effect("AI B-roll source")(1);src && src.active ? 100 : 0';
+        if(!r.nativeSplit && !validSplitSpeaker(box,speaker,comp,start,d))
+            fail("CHAT_CHANGED","Не удалось проверить спикера в 50/50.");
+        return outer;
+    }
+    function validSplitSpeaker(box,speaker,comp,start,d){
+        var view=box.layer(1),stamp=filmPresenter(comp,speaker,null,start,d);
+        return !!stamp && view.enabled && view.source===layerWithId(comp,speaker).source && !view.audioEnabled &&
+            view.comment===splitTag("chat-"+box.comment.substring(chatTag.length))+":speaker:"+stamp;
+    }
+    $.aiBroll.chatLayouts=function(id,file,speechId,mode,selection,token){
+        return respond(function(){
+            var comp=chatMaster(id,file),speaker=Number(speechId),scan=chatScan(comp,speaker);
+            if(mode==="inspect")return scan.data;
+            if(!scan.list.length || token!==scan.data.token || !/^(alternate|alternateFull|full|split|audit)$/.test(mode))
+                fail("CHAT_CHANGED","Набор вставок изменился. Повторите запрос.");
+            var jobs=[],i,j,l,r,split,seen={},items=selection==="all"?[]:selection.split(",");
+            if(selection==="all")for(i=0;i<scan.list.length;i++)items.push(i+1);
+            items.sort(function(a,b){return Number(a)-Number(b);});
+            for(i=0;i<items.length;i++){
+                j=Number(items[i])-1;r=scan.list[j];
+                if(!r || seen[j])fail("CHAT_SELECTION","Проверьте номера вставок.");
+                seen[j]=true;l=r.layer;
+                if(mode==="audit")continue;
+                split=mode==="split" || (mode==="alternate" && i%2===0) || (mode==="alternateFull" && i%2===1);
+                var upgrade=split && chatLegacy(r);
+                if(split===r.split && !upgrade)continue;
+                if(l.locked || !webCleanLayer(l) || l.isTrackMatte || l.stretch!==100 || l.id===speaker)
+                    fail("CHAT_CHANGED","Проверьте блокировку, эффекты и маски вставки №"+(j+1)+".");
+                var o=r.overlay,d=l.outPoint-l.inPoint;
+                if(split && !filmPresenter(comp,speaker,null,l.inPoint,d))
+                    fail("CHAT_SPEAKER","Для 50/50 нужен видеослой спикера, перекрывающий вставку №"+(j+1)+".");
+                if(o && (o.locked || o.index!==l.index-1 || Math.abs(o.inPoint-l.inPoint)>.0001 || Math.abs(o.outPoint-l.outPoint)>.0001 ||
+                    !o.source.numLayers || (o.source.layer(r.nativeSplit?1:2).source!==(r.media?r.media.source:l.source) &&
+                    !chatFitSource(r,o.source.layer(r.nativeSplit?1:2).source)) ||
+                    (split&&!validSplitSpeaker(o.source,speaker,comp,l.inPoint,d))))
+                    fail("CHAT_CHANGED","Раскладка №"+(j+1)+" изменена вручную или устарела. Проверьте её в AE.");
+                jobs.push({index:j,row:r,split:split,upgrade:upgrade});
+            }
+            if(!jobs.length){scan.data.audit=chatAudit(comp,scan,items,speaker);return scan.data;}
+            var created=[],changed=[],edits=[];
+            app.beginUndoGroup("AI B-roll · раскладки");
+            try{
+                for(i=0;i<jobs.length;i++){
+                    r=jobs[i].row;
+                    if(r.overlay){
+                        if(jobs[i].upgrade)chatAdapt(comp,r,r.overlay.source.layer(2),created,edits);
+                        if(r.split!==jobs[i].split){changed.push(r.overlay);r.overlay.enabled=!r.overlay.enabled;}
+                    }
+                    else chatBox(comp,r,speaker,created);
+                }
+                var snapshot=chatScan(comp,speaker),after=snapshot.data;
+                for(i=0;i<jobs.length;i++){
+                    var row=after.rows[jobs[i].index];
+                    if(!row || row.id!==jobs[i].row.layer.id || row.split!==jobs[i].split)
+                        fail("CHAT_CHANGED","AE не подтвердил раскладку.");
+                }
+                after.audit=chatAudit(comp,snapshot,items,speaker);
+                return after;
+            }catch(e){
+                for(i=edits.length-1;i>=0;i--)try{
+                    var edit=edits[i];
+                    if(edit.layer.source!==edit.source)edit.layer.replaceSource(edit.source,false);
+                    webTransform(edit.layer,edit.anchor,edit.position,edit.scale);
+                }catch(ignoreEdit){}
+                for(i=created.length-1;i>=0;i--)try{created[i].remove();}catch(ignore){}
+                for(i=changed.length-1;i>=0;i--)try{changed[i].enabled=!changed[i].enabled;}catch(ignore2){}
+                throw e;
+            }finally{app.endUndoGroup();}
+        });
+    };
     function plannedLayerInfo(layer, frameDuration) {
         var source = layer instanceof AVLayer ? layer.source : null;
         var file = source instanceof FootageItem ? source.file : null;
@@ -2212,6 +2610,14 @@
     function capSource(layer) { return layer.property("ADBE Text Properties").property("ADBE Text Document"); }
     var capLetterName="AI · Появление по буквам";
     function capAnimators(layer) { return layer.property("ADBE Text Properties").property("ADBE Text Animators"); }
+    // Some AE versions reject property(name) beyond 39 encoded bytes.
+    function capAnimator(group, name) {
+        for (var i=1; i<=group.numProperties; i++) {
+            var animator=group.property(i);
+            if (animator && animator.name===name) return animator;
+        }
+        return null;
+    }
     function capStaticValue(property, value) {
         return property && !property.numKeys && !property.expressionEnabled && property.value===value;
     }
@@ -2270,7 +2676,7 @@
         });
     };
     function capLetterStyle(layer, keys) {
-        var group=capAnimators(layer), old=group.property(capLetterName);
+        var group=capAnimators(layer), old=capAnimator(group,capLetterName);
         if (old) old.remove();
         var span=layer.outPoint-layer.inPoint-layer.containingComp.frameDuration;
         if (!keys.length || span<=0.000001) return;
@@ -2341,10 +2747,10 @@
     function capRows(state) {
         var rows=[];
         for (var k in state.map) if (state.map.hasOwnProperty(k) && /^(w\d+-\d+|s\d+-\d+-\d+|f\d+)$/.test(k)) {
-            var l=state.map[k];
+            var l=state.map[k],doc=l instanceof TextLayer ? capSource(l).value : null;
             rows.push({id:k, nativeId:l.id, a:Math.round((l.inPoint+state.origin)/state.comp.frameDuration),
                 b:Math.round((l.outPoint+state.origin)/state.comp.frameDuration), selected:l.selected,
-                text:l instanceof TextLayer ? capSource(l).value.text.replace(/\r/g,"\n") : " ",
+                text:doc ? doc.text.replace(/\r/g,"\n") : " ",font:doc ? doc.font : "",
                 template:l.source instanceof CompItem ? l.source.id : 0});
         }
         return rows;
@@ -2355,8 +2761,8 @@
         return [state.overlay ? state.overlay.id : 0,state.map.root ? state.map.root.id : 0,ids.sort().join(";")].join("|");
     }
     function capVideoRange(comp, layer) {
-        if(!layer || !(layer instanceof AVLayer) || !layer.hasVideo || !layer.source || capTag(layer) ||
-                (layer.source instanceof FootageItem && layer.source.mainSource.isStill)) return null;
+        if(!layer || !(layer instanceof AVLayer) || !layer.source || capTag(layer) ||
+                (!standaloneSpeechAudio(layer) && (!layer.hasVideo || (layer.source instanceof FootageItem && layer.source.mainSource.isStill)))) return null;
         var start=Math.max(0,layer.inPoint), end=Math.min(comp.duration,layer.outPoint);
         return end>start ? {start:start,end:end,layerId:layer.id} : null;
     }
@@ -2448,6 +2854,26 @@
         if (capState(master).comp.id!==active.id) capFail("Не найден владелец прекомпа субтитров.");
         return master;
     }
+    $.aiBroll.verifyChatCaptions=function(id,file,font,background,radius,selected,decorate){
+        return respond(function(){
+            var state=capState(chatMaster(id,file)),rows=capRows(state),count=0;
+            for(var i=0;i<rows.length;i++){
+                if(selected==="1" && !rows[i].selected)continue;
+                var key=rows[i].id,style=capFontStyle(state.map[key],state.map);
+                if(!style)continue;
+                count++;
+                if(style.font!==font || decorate!=="0" && String(style.background||"").toLowerCase()!==background.toLowerCase())
+                    capFail("AE не подтвердил шрифт или фон реплики "+key+". Проверьте результат.");
+                if(background && decorate!=="0"){
+                    var rect=state.map["bg-"+key].property("ADBE Root Vectors Group").property("ADBE Vector Shape - Rect");
+                    if(!rect || Math.abs(rect.property("ADBE Vector Rect Roundness").value-Number(radius))>.01)
+                        capFail("AE не подтвердил скругление у реплики "+key+".");
+                }
+            }
+            if(!count)capFail("В AE отсутствуют текстовые реплики.");
+            return {ok:true,count:count};
+        });
+    };
     $.aiBroll.captionInventory = function () {
         return respond(function () {
             var master=captionMaster();
@@ -2466,6 +2892,126 @@
             return {ok:true, composition:compositionContext(master), nested:!!state.overlay, root:!!state.map.root,
                 rows:rows,setToken:capSetToken(state,rows),templates:templates,selectedStyle:source,
                 selectedVideo:activeComp().id===master.id && selected.length===1 ? capVideoRange(master,selected[0]) : null};
+        });
+    };
+    // Work in the time and coordinate space of the caption container. Only
+    // Position is touched. In particular, a cue spanning a cut keeps its
+    // original placement during the full-frame part of the cue.
+    var capMoveTag="// AI-BRoll caption placement 1\n";
+    function capMoveAxis(layer){
+        if(!layer)return [1,0];
+        if(layer.threeDLayer || layer.parent)capFail("Для перемещения нужен плоский контроллер без родителя.");
+        function fixed(name){
+            var p=capTransform(layer,"ADBE "+name);
+            // One key fixes the value across the timeline (common after enabling Scale).
+            if(p.numKeys>1 || p.expressionEnabled || (name==="Position" && p.dimensionsSeparated))capFail("Контроллер титров анимирован. Положение оставлено без изменений.");
+            return p.value;
+        }
+        var scale=fixed("Scale")[1]/100;
+        if(!(scale>0) || fixed("Rotate Z")!==0)capFail("Проверьте масштаб и поворот контроллера титров.");
+        return [scale,fixed("Position")[1]-fixed("Anchor Point")[1]*scale];
+    }
+    function capMoveIntervals(master,state,layer,scope,layouts){
+        var spans=[],fd=master.frameDuration;
+        var a=Math.max(0,layer.inPoint+state.origin,state.overlay?state.overlay.inPoint:0);
+        var b=Math.min(master.duration,layer.outPoint+state.origin,state.overlay?state.overlay.outPoint:master.duration);
+        function add(start,end){
+            start=firstFrameAtOrAfter(Math.max(a,start),fd);
+            end=firstFrameAtOrAfter(Math.min(b,end),fd);
+            if(end-start<fd/2)return;
+            var tail=spans[spans.length-1];
+            if(tail && start-state.origin<=tail[1]+fd*.01)tail[1]=Math.max(tail[1],end-state.origin);
+            else spans.push([start-state.origin,end-state.origin]);
+        }
+        if(scope==="split"){
+            for(var i=0;i<layouts.length;i++)if(layouts[i].split)add(layouts[i].start,layouts[i].end);
+        }else if(scope==="all" || layer.selected)add(a,b);
+        return spans;
+    }
+    function capExpression(p){return (p.expression||"").replace(/\r\n?/g,"\n");}
+    // Keep expressions inside the host. Never accept expression source from chat or the panel.
+    function restorePlacement(master,snapshot){
+        var state=capState(master),edits=snapshot.edits,props=[],i;
+        if(capSetToken(state,capRows(state))!==snapshot.token)capFail("Тайминг или набор титров изменился. Откат остановлен.");
+        for(i=0;i<edits.length;i++){
+            var layer=state.map[edits[i].id],p=capTransform(layer,"ADBE Position");
+            if(layer.locked || !p.expressionEnabled || capExpression(p)!==edits[i].expr)
+                capFail("Положение титров изменено вручную или слой заблокирован. Откат остановлен.");
+            props.push(p);
+        }
+        app.beginUndoGroup("AI B-Roll · Вернуть положение титров");
+        try{
+            for(i=0;i<props.length;i++){
+                props[i].expression=edits[i].before;
+                if(capExpression(props[i])!==edits[i].before || (edits[i].before && props[i].expressionError))
+                    capFail("AE не подтвердил восстановление положения.");
+            }
+            lastPlacement=null;
+            return {ok:true};
+        }catch(error){
+            for(;i>=0;i--)props[i].expression=edits[i].expr;
+            throw error;
+        }finally{app.endUndoGroup();}
+    }
+    $.aiBroll.chatPosition=function(id,file,speaker,scope,percent,layoutToken,setToken,expected){
+        return respond(function(){
+            var master=chatMaster(id,file),state=capState(master),rows=capRows(state),layouts=[];
+            if(!/^(split|all|selected)$/.test(scope) || capSetToken(state,rows)!==setToken)
+                capFail("Состав или тайминг титров изменился. Повторите запрос.");
+            if(scope==="split"){
+                var scan=chatScan(master,Number(speaker)).data;
+                if(scan.token!==layoutToken)capFail("Изменились вставки 50/50. Повторите запрос.");
+                layouts=scan.rows;
+            }
+            var axis=capMoveAxis(state.overlay),target=master.height*capNum(percent,5,95)/100;
+            var edits=[],stamp=[],i,j,fd=master.frameDuration;
+            for(i=0;i<rows.length;i++){
+                var row=rows[i],l=state.map[row.id],spans=capMoveIntervals(master,state,l,scope,layouts);
+                if(!spans.length)continue;
+                var p=capTransform(l,"ADBE Position"),before=capExpression(p);
+                if(row.template || l.locked || l.threeDLayer || p.dimensionsSeparated || !p.canSetExpression ||
+                    (before && (before.indexOf(capMoveTag)!==0 || !p.expressionEnabled)) ||
+                    (l.parent && l.parent!==state.map.root) || capTransform(l,"ADBE Rotate Z").value!==0)
+                    capFail("Проверьте блокировку, шаблон, привязку и ручную анимацию реплики «"+row.text.slice(0,32)+"».");
+                var bg=state.map["bg-"+row.id];
+                if(bg && bg.parent!==l)capFail("Фон отсоединён от титров. Проверьте привязку.");
+                var parent=capMoveAxis(l.parent),time=l.outPoint-fd/2;
+                var rest=p.valueAtTime(time,true)[1],rect=l.sourceRectAtTime(time,false);
+                var anchor=capTransform(l,"ADBE Anchor Point").valueAtTime(time,false);
+                var scale=capTransform(l,"ADBE Scale").valueAtTime(time,false);
+                var center=(rect.top+rect.height/2-anchor[1])*scale[1]/100;
+                var local=((target-axis[1])/axis[0]-parent[1])/parent[0]-center;
+                if(!isFinite(local) || !isFinite(rest))capFail("Не удалось измерить титры.");
+                var tests=[];
+                for(j=0;j<spans.length;j++)tests.push("(time>="+(spans[j][0]-fd*.0001)+" && time<"+(spans[j][1]-fd*.0001)+")");
+                var expr=capMoveTag+"("+tests.join(" || ")+") ? [value[0],value[1]+("+(local-rest)+")] : value;";
+                stamp.push([l.id,before,expr,row.text]);
+                edits.push({id:row.id,prop:p,before:before,expr:expr,spans:spans,rest:rest,center:center,parent:parent});
+            }
+            if(!edits.length)capFail(scope==="split"?"Нет титров, пересекающихся со вставками 50/50.":"Не найдены титры в выбранной области.");
+            var token=toJSON(stamp);
+            if(!expected)return {ok:true,count:edits.length,token:token};
+            if(expected!==token)capFail("Положение или текст изменились после предпросмотра. Повторите запрос.");
+            var changed=[];
+            app.beginUndoGroup("AI B-Roll · Положение титров");
+            try{
+                for(i=0;i<edits.length;i++){
+                    var e=edits[i];
+                    if(e.before!==e.expr){changed.push(e);e.prop.expression=e.expr;}
+                    for(j=0;j<e.spans.length;j++){
+                        var at=(e.spans[j][0]+e.spans[j][1])/2;
+                        var y=e.prop.valueAtTime(at,false)[1]-(e.prop.valueAtTime(at,true)[1]-e.rest);
+                        var measured=((y+e.center)*e.parent[0]+e.parent[1])*axis[0]+axis[1];
+                        if(e.prop.expressionError || !e.prop.expressionEnabled || !(Math.abs(measured-target)<.5))
+                            capFail("AE не подтвердил положение титров. Изменения отменены.");
+                    }
+                }
+                if(chatLabel && changed.length)lastPlacement={master:master,label:chatLabel,token:setToken,edits:changed};
+                return {ok:true,count:edits.length,changed:changed.length,y:target};
+            }catch(error){
+                for(i=changed.length-1;i>=0;i--)changed[i].prop.expression=changed[i].before;
+                throw error;
+            }finally{app.endUndoGroup();}
         });
     };
     function capDecodeRows(payload, comp, wholeSet) {
@@ -2513,13 +3059,13 @@
         d.font=style.font; d.fontSize=style.size; d.applyFill=true; d.fillColor=style.fill;
         d.applyStroke=style.outline>0;
         if (d.applyStroke) { d.strokeColor=style.stroke; d.strokeWidth=style.outline; d.strokeOverFill=false; }
-        var reference=capLook(style.animation), previous=!!capAnimators(layer).property(capLookAnimator);
+        var reference=capLook(style.animation), previous=!!capAnimator(capAnimators(layer),capLookAnimator);
+        if (typeof FontCapsOption!=="undefined") d.fontCapsOption=FontCapsOption.FONT_NORMAL_CAPS;
         if (create || reference || previous) d.justification=style.animation==="alla" ? ParagraphJustification.LEFT_JUSTIFY : ParagraphJustification.CENTER_JUSTIFY;
         if (reference || previous) {
             var alla=style.animation==="alla", montserrat=alla && style.font==="Montserrat-MediumItalic";
             d.fauxItalic=alla && !montserrat;
             d.fauxBold=false;
-            if (typeof FontCapsOption!=="undefined") d.fontCapsOption=FontCapsOption.FONT_NORMAL_CAPS;
             if (alla) {
                 d.autoLeading=false;
                 d.leading=style.size*1.04;
@@ -2555,7 +3101,7 @@
             var bounds="var r=parent.sourceRectAtTime(parent.sourceTime(time),false); ";
             rect.property("ADBE Vector Rect Size").expression=bounds+"[r.width+28,r.height+18]";
             rect.property("ADBE Vector Rect Position").expression=bounds+"[r.left+r.width/2,r.top+r.height/2]";
-            rect.property("ADBE Vector Rect Roundness").setValue(8);
+            rect.property("ADBE Vector Rect Roundness").setValue(style.roundness);
             shapes.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue(style.background);
             capTransform(bg,"ADBE Opacity").expression="parent.transform.opacity";
             bg.inPoint=layer.inPoint; bg.outPoint=layer.outPoint;
@@ -2596,6 +3142,7 @@
         if (bg && style.box) {
             var fill=bg.property("ADBE Root Vectors Group").property("ADBE Vector Graphic - Fill");
             fill.property("ADBE Vector Fill Color").setValue(style.background);
+            bg.property("ADBE Root Vectors Group").property("ADBE Vector Shape - Rect").property("ADBE Vector Rect Roundness").setValue(style.roundness);
         } else if (bg) bg.remove();
         else if (style.box) bg=capBackground(comp,layer,cue,style);
         var effects=layer.property("ADBE Effect Parade"), shadow=effects.property("AI · Тень субтитра");
@@ -2673,7 +3220,7 @@
             "dt < -0.000001 ? 100 : 88*(1-t*t*(3-2*t));";
     }
     function capReferenceMotion(layer, style, cue) {
-        var group=capAnimators(layer), old=group.property(capLookAnimator);
+        var group=capAnimators(layer), old=capAnimator(group,capLookAnimator);
         if (old) old.remove();
         var opacity=capTransform(layer,"ADBE Opacity");
         if (opacity.expression.indexOf(capLookExpression)===0) opacity.expression="";
@@ -2811,7 +3358,7 @@
         } catch(e) { if(bg)bg.remove(); if(layer)layer.remove(); throw e; }
     }
     $.aiBroll.captionBatch = function (compId,file,operation,layout,rootFlag,font,size,fill,stroke,outline,y,animation,
-            accent,box,background,shadow,templateId,first,second,duration,fd,width,height,payload,decorate,letterRecipe,columnWidth,rangeSpec,setToken) {
+            accent,box,background,shadow,templateId,first,second,duration,fd,width,height,payload,decorate,letterRecipe,columnWidth,rangeSpec,setToken,speechStamp,roundness) {
         return respond(function () {
             var master=captionMaster();
             codexProject(file);
@@ -2823,9 +3370,14 @@
                     !/^(static|fade|pop|slide|elena|alla)$/.test(animation) || !font || font.length>128) capFail("Некорректные настройки субтитров.");
             var replacing=operation==="replace", creating=operation==="create" || replacing;
             var range=creating && rangeSpec ? capRange(master,rangeSpec) : null;
+            if(creating && speechStamp){
+                var speechId=codexPositiveId(rangeSpec.split("\t")[2],"слоя");
+                if(speechLayerDetails(master,layerWithId(master,speechId)).speechStamp!==speechStamp)
+                    capFail("Источник речи изменился. Подготовьте новый предпросмотр.");
+            }
             var style={font:font,size:capNum(size,4,800),fill:capColor(fill),stroke:capColor(stroke),outline:capNum(outline,0,50),
                 y:capNum(y,0.05,0.95),animation:animation,accent:capColor(accent),box:box==="1",background:capColor(background),
-                shadow:shadow==="1",first:capNum(first,1,999),second:capNum(second,0,999)};
+                shadow:shadow==="1",first:capNum(first,1,999),second:capNum(second,0,999),roundness:roundness===undefined?8:capNum(roundness,0,200)};
             if (animation==="alla") style.columnWidth=columnWidth===undefined ? .48 : capNum(columnWidth,25,75)/100;
             style.letterKeys=[];
             if (letterRecipe) {
@@ -2844,17 +3396,24 @@
             }
             var state=capState(master), comp=state.comp, map=state.map, existing=capRows(state);
             var intervals=existing.slice(0), retiring=[];
-            if(replacing && setToken!==capSetToken(state,existing)) capFail("Набор титров изменился. Повторите замену.");
+            var chatBatch=!!setToken && (operation==="style" || operation==="text");
+            if((replacing || chatBatch) && setToken!==capSetToken(state,existing)) capFail("Набор титров изменился. Повторите правку.");
             if (creating && Number(templateId)) {
                 style.template=app.project.itemByID(capNum(templateId,1,2147483647));
                 if (!(style.template instanceof CompItem) || style.template===master || style.template===comp ||
                     !style.template.motionGraphicsTemplateControllerCount || style.first===style.second)
                     capFail("Выберите подходящий шаблон и разные текстовые входы.");
             }
-            var rows=capDecodeRows(payload,master,replacing), changed=0, i, cue, layer, root=map.root;
+            var rows=capDecodeRows(payload,master,replacing || chatBatch), changed=0, i, cue, layer, root=map.root;
             var origin=state.origin, originalDuration=comp.duration, targetDuration=originalDuration;
+            var moveOverlay=null;
             if(creating && range && layout==="nested") {
-                if(!state.overlay) origin=Math.floor(range.start/master.frameDuration+1e-6)*master.frameDuration;
+                if(state.overlay && replacing && range.start<origin-0.00025){
+                    if(state.overlay.locked || state.overlay.parent || (root && root.locked))
+                        capFail("Проверьте блокировку и связи прекомпа перед переносом титров.");
+                    moveOverlay={start:state.overlay.inPoint,end:state.overlay.outPoint};
+                }
+                if(!state.overlay || moveOverlay) origin=Math.floor(range.start/master.frameDuration+1e-6)*master.frameDuration;
                 if(range.start<origin-0.00025) capFail("Начало ролика теперь раньше начала прекомпа. Снимите старый набор перед пересозданием.");
                 targetDuration=Math.ceil((range.end-origin)/master.frameDuration-1e-6)*master.frameDuration;
             }
@@ -2875,6 +3434,7 @@
                 for(i=1;i<=comp.numLayers;i++) {
                     var child=comp.layer(i), tag=capTag(child);
                     if(tag && map[tag]===child) continue;
+                    if(moveOverlay) capFail("В прекомпе есть сторонний слой. Проверьте его перед переносом титров.");
                     var visibleFrom=Math.max(child.inPoint+origin,state.overlay.inPoint);
                     var visibleTo=Math.min(child.outPoint+origin,state.overlay.outPoint);
                     if(visibleFrom<visibleTo && (visibleFrom<range.start-0.00025 || visibleTo>range.end+0.00025))
@@ -2903,7 +3463,7 @@
                     if (style.animation==="alla" && cue.previousText!==null && textProperty.value.text!==cue.previousText)
                         capFail("Текст слоя изменился. Повторно откройте оформление для этой реплики.");
                     if (decorate==="1" || capLook(style.animation)) capCheckDecoration(comp,layer,style,map["bg-"+cue.id]);
-                    if (capLook(style.animation) || capAnimators(layer).property(capLookAnimator)) {
+                    if (capLook(style.animation) || capAnimator(capAnimators(layer),capLookAnimator)) {
                         var position=capTransform(layer,"ADBE Position"), opacity=capTransform(layer,"ADBE Opacity");
                         if (layer.threeDLayer || position.numKeys || position.expressionEnabled ||
                                 (opacity.expressionEnabled && opacity.expression.indexOf(capLookExpression)!==0))
@@ -2933,6 +3493,7 @@
                         newOverlay=master.layers.add(comp); newOverlay.comment=capPrefix+"overlay";
                         newOverlay.startTime=origin;
                     }
+                    if(moveOverlay) state.overlay.startTime=origin;
                     if(state.overlay && comp.duration<targetDuration-0.00025) comp.duration=targetDuration;
                     if (rootFlag==="1" && !root && !existing.length) {
                         newRoot=comp.layers.addNull(); root=newRoot; root.name="Субтитры · Контроллер"; root.comment=capPrefix+"root";
@@ -2954,19 +3515,19 @@
                     else if (operation==="text") {
                         capWriteText(layer,cue,style);
                         if (layer instanceof TextLayer) {
-                            if (capLook(style.animation) && capAnimators(layer).property(capLookAnimator)) {
+                            if (capLook(style.animation) && capAnimator(capAnimators(layer),capLookAnimator)) {
                                 capStyle(layer,style,false,cue.accents);
                                 if (style.animation==="alla") {
                                     capReferenceLayout(layer,comp,root,style);
                                     capReferenceMotion(layer,style,capLocalCue(cue,origin,comp.frameDuration));
                                 }
                             }
-                            else if (!capAnimators(layer).property(capLookAnimator))
+                            else if (!capAnimator(capAnimators(layer),capLookAnimator))
                                 capHighlight(layer,capLocalCue(cue,origin,comp.frameDuration).spans,style.accent);
                         }
                     }
                     else if (operation==="style") {
-                        var wasReference=!!capAnimators(layer).property(capLookAnimator), isReference=capLook(style.animation);
+                        var wasReference=!!capAnimator(capAnimators(layer),capLookAnimator), isReference=capLook(style.animation);
                         if (style.animation==="alla" && cue.previousText!==null) capWriteText(layer,cue,style);
                         capStyle(layer,style,false,style.animation==="alla" ? cue.accents : null);
                         var accentProperty=capAccentProperty(layer);
@@ -3024,6 +3585,10 @@
                 if(replacing || !changed) {
                     if(state.overlay && comp.duration!==originalDuration) comp.duration=originalDuration;
                     for(i=rangeSnapshots.length-1;i>=0;i--) capTrim(rangeSnapshots[i].layer,rangeSnapshots[i].start,rangeSnapshots[i].end);
+                    if(moveOverlay){
+                        state.overlay.startTime=state.origin;
+                        capTrim(state.overlay,moveOverlay.start,moveOverlay.end);
+                    }
                     if(newRoot)newRoot.remove(); if(newOverlay)newOverlay.remove(); if(newContainer)newContainer.remove();
                 }
                 throw e;
@@ -3112,7 +3677,7 @@
 
     // Resolve the sibling once: $.fileName during a later CEP call need not be host.jsx.
     if (typeof aiBrollMotionFactory === "function") {
-        aiBrollMotionFactory($.aiBroll, respond, fail, activeComp, toJSON, webNativeVector, webNativeColor, placeFilmGraphic, filmPresenter);
+        var chatMotion=aiBrollMotionFactory($.aiBroll, respond, fail, activeComp, toJSON, webNativeVector, webNativeColor, placeFilmGraphic, filmPresenter);
     } else if (!$.aiBroll.motionApply && typeof $.evalFile === "function" && $.fileName) {
         var motionPath = new File(new File($.fileName).parent.fsName + "/motion.jsx");
         function loadMotion(method) {

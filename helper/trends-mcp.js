@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { resolveCodexExecutable } = require('./codex-app-server');
+const { resolveCurrentCodex } = require('./codex-app-server');
 const { publicUrl, resolvePublic } = require('./web-network-guard');
 const run = promisify(execFile);
 const ALLOWED = new Set(['trends_list_playbooks', 'trends_my_clients', 'trends_client_media', 'trends_client_media_links']);
@@ -13,7 +13,7 @@ class TrendsError extends Error {
 }
 async function loadTrendsConnection() {
   try {
-    const executable = resolveCodexExecutable();
+    const executable = await resolveCurrentCodex();
     // Read only the existing named connection. stdout may contain credentials:
     // it is parsed in memory and must never enter diagnostics or project files.
     const { stdout } = await run(executable.path, ['mcp', 'get', 'trends', '--json'], {

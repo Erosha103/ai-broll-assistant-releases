@@ -891,7 +891,7 @@
         if (!background || !previous || !plan || previous.id !== plan.id || previous.status !== plan.status) {
             setStatus(stageMessage(plan), plan && plan.status === "error" ? "error" :
                 plan && plan.status === "ready" ? "success" : plan && PENDING[plan.status] ? "loading" : "info",
-                null, finishedPlanning ? "planning" : "");
+                null, finishedPlanning ? "planning" : "", plan && plan.error && plan.error.code);
         }
         updateButtons();
         publishProgress();
@@ -1237,7 +1237,7 @@
             queryRow.appendChild(button("Войти в Pinterest", "secondary", function () {
                 void request("/pinterest/connect", {}, 30000).then(function (response) {
                     setStatus(response.message, "info", card.id);
-                }, function (error) { setStatus(messageOf(error), "error", card.id); });
+                }, function (error) { setStatus(messageOf(error), "error", card.id, "", error.code); });
             }, disabled));
             card.appendChild(queryRow);
         }
@@ -1360,7 +1360,7 @@
             return { accepted: true };
         } catch (error) {
             if (state.plan && state.plan.id === planId) {
-                state.cardErrors[id] = messageOf(error); setStatus(messageOf(error), "error", "broll-card-" + id);
+                state.cardErrors[id] = messageOf(error); setStatus(messageOf(error), "error", "broll-card-" + id, "", error.code);
             }
             return { error: safeError(error) };
         } finally {
@@ -1867,9 +1867,9 @@
         if (confirmed && state.plan && state.plan.id === planId && !state.photoQueue) startPhotoQueue(ids, false, seriesSource);
         else refreshActions();
     }
-    function stopPhotoQueue(message, kind, id) {
+    function stopPhotoQueue(message, kind, id, code) {
         state.photoQueue = null;
-        setStatus(message, kind || "info", id ? "broll-card-" + id : "brollStatus", kind === "success" ? "materials" : "");
+        setStatus(message, kind || "info", id ? "broll-card-" + id : "brollStatus", kind === "success" ? "materials" : "", code);
         updateButtons();
     }
     async function prepareFallback(id, automatic) {
@@ -1970,7 +1970,7 @@
             if (outcome.error || outcome.status === "error") {
                 var failure = outcome.error || {};
                 if (["IMAGE_NO_MATCH", "IMAGE_GENERATED_REJECTED", "PHOTO_REFERENCE_NOT_READY", "PHOTO_REFERENCE_CHANGED", "WEB_SOURCE_NOT_FOUND", "WEB_OTHER_SOURCES_NOT_FOUND", "WEB_SOURCES_EXHAUSTED", "WEB_EVIDENCE_NOT_FOUND"].indexOf(failure.code) < 0) {
-                    stopPhotoQueue((failure.message || "Не удалось подготовить материал.") + " Следующие материалы не запрашивались.", "error", current.id); return;
+                    stopPhotoQueue((failure.message || "Не удалось подготовить материал.") + " Следующие материалы не запрашивались.", "error", current.id, failure.code); return;
                 }
                 queue.failures += 1;
             } else if (["ready", "candidates", "found", "empty", "skipped"].indexOf(outcome.status) < 0) {
@@ -2051,7 +2051,7 @@
                 // the queue before another model request is issued.
                 if (["IMAGE_NO_MATCH", "IMAGE_GENERATED_REJECTED"].indexOf(failure.code) < 0) {
                     stopPhotoQueue((failure.message || "Не удалось подготовить изображение.") +
-                        " Следующие изображения не запрашивались. Готовые варианты сохранены.", "error", current.id); return;
+                        " Следующие изображения не запрашивались. Готовые варианты сохранены.", "error", current.id, failure.code); return;
                 }
                 queue.failures += 1;
             } else if (current.photo.status === "empty") {
@@ -2292,11 +2292,19 @@
             var wasWebPending = webPending();
             renderPlan(response.plan, true);
             if (wasWebPending && !webPending()) {
+                // Only report a new failure of the active card. The queue
+                // reports its own stop below with the same provider code.
+                function materialOf(item) { return isClientMedia(item) ? item.clientMedia : isPhoto(item) ? item.photo : item.web; }
                 var materialFailure = response.plan.suggestions.find(function (item) {
-                    var material = isClientMedia(item) ? item.clientMedia : isPhoto(item) ? item.photo : item.web;
-                    return material && material.status === "error" && material.error;
+                    var material = materialOf(item);
+                    if (!material || material.status !== "error" || !material.error) return false;
+                    var prior = beforeRead.suggestions.find(function (old) { return old.id === item.id; });
+                    return prior && ["preparing","searching","downloading"].includes(materialOf(prior)?.status);
                 });
-                if (materialFailure) { setStatus((isClientMedia(materialFailure) ? materialFailure.clientMedia.error : isPhoto(materialFailure) ? materialFailure.photo.error : materialFailure.web.error).message, "error", "broll-card-" + materialFailure.id); }
+                if (materialFailure && state.photoQueue?.currentId !== materialFailure.id) {
+                    var detail = materialOf(materialFailure).error;
+                    setStatus(detail.message, "error", "broll-card-" + materialFailure.id, "", detail.code);
+                }
             }
             if (PENDING[response.plan.status] || webPending()) { schedulePoll(); }
             else if (response.plan.status === "ready" && state.newPlanId === id) {
@@ -2431,6 +2439,7 @@
                 settings: settings(), model: model || null, effort: effort || null,
                 replaceConfirmed: replaceConfirmed, planningScope: state.planningScope, planMode: "unified" };
             if (replacedId) { body.replacePlanId = replacedId; }
+            if (automatic?.token) body.assemblyToken=automatic.token;
             var response;
             try {
                 response = await request("/broll/plans", body, 15000);
@@ -3346,6 +3355,7 @@
             var row=rows[i];
             check();
             if(isMotion(row))continue;
+            await job.advance("materials");check();
             const label="Материалы · "+(i+1)+" из "+rows.length,percent=60+20*i/rows.length;
             job.status(label,percent);
             try{await autoMaterial(row.id,check,stage=>job.status(label+" · "+stage,percent));}
@@ -3357,6 +3367,7 @@
         }
         check();
         if(approvedItems().length){
+            await job.advance("insert");check();
             job.status("Скачиваю и проверяю вставки в AE",82);
             await insertApproved(job);
             check();
@@ -3364,13 +3375,14 @@
         // A failed search may have changed the card type. Read the new controllers.
         var motions=state.plan.suggestions.filter(r=>isMotion(r) && r.decision!=="skipped");
         for(var m=0;m<motions.length;m++){
+            await job.advance("motion");
             check();
             const label="Motion · "+(m+1)+" из "+motions.length+(splitSlide(state.plan,motions[m])?" · 50/50":" · Весь экран"),percent=85+14*m/motions.length;
             job.status(label,percent);
             autoMotion=motionCards[motions[m].id]?.controller;
             if(!autoMotion)throw Error("Откройте карточку Motion в полном режиме.");
             try{
-                var warning=await autoMotion.auto({check:check,progress:stage=>job.status(label+" · "+stage,percent)});
+                var warning=await autoMotion.auto({check:check,advance:job.advance,progress:stage=>job.status(label+" · "+stage,percent)});
                 if(warning)issues.set(motions[m].id,warning);
             }catch(error){
                 check();
@@ -3398,8 +3410,31 @@
         notes.forEach(function(numbers,reason){details.push("№"+numbers.join(", ")+" — "+reason);});
         return {inserted:rows.length-remaining.length,total:rows.length,notes:details.join(" ")};
     }
+    function chatCards(target){
+        if(!state.plan || compositionKey(targetOf(state.plan))!==compositionKey(target) ||
+            state.plan.editingProfile?.client && state.plan.editingProfile.client!==target.client)return [];
+        return state.plan.suggestions.map(function(item,i){
+            var node=renderedCards[item.id]?.element,buttons=new Map();
+            for(const button of node?.querySelectorAll("button")||[]){
+                if(button.disabled || button.closest("[hidden]"))continue;
+                var label=(button.getAttribute("aria-label")||button.title||button.textContent).trim();
+                if(!label || label.length>105)continue;
+                buttons.set(label,buttons.has(label)?null:button);
+            }
+            return {card:i+1,id:item.id,plan:state.plan.id,buttons:buttons,
+                actions:Array.from(buttons.keys()).filter(k=>buttons.get(k))};
+        });
+    }
     window.AIBrollAutoPlan={
+        activity:function(){return state.plan && PENDING[state.plan.status]?state.plan.status:"";},
+        chatCards:chatCards,
+        speaker:function(t){
+            var target=targetOf(state.plan);
+            return target && compositionKey(target)===compositionKey(t) &&
+                (!state.plan.editingProfile?.client || state.plan.editingProfile.client===t.client)?target.layerId:0;
+        },
         previous:previous,assemble:assemble,assertIdle:assertIdle,
+        refreshScenes:refreshMotionCards,
         stop:function(){if(autoMotion)void autoMotion.stop();else if(state.batchRunning || webPending() || videoPending() || PENDING[state.plan?.status])void cancel();},
         context:function(target){
             assertIdle();

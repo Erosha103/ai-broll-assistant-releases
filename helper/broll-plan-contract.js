@@ -102,7 +102,10 @@ function buildPlanningContext({ aeContext, alignment, settings, jobId, firstHalf
   // A whole-speech plan must never silently present uncertain phrases as
   // complete transcript coverage.
   if (snapshot.segments.length !== alignment.phrases.length) {
-    fail("PLAN_ALIGNMENT_INCOMPLETE", "Некоторые фразы не имеют проверенных таймкодов. Исправьте синхронизацию перед планированием всего текста.");
+    const missingNumbers = alignment.words.some(word => /[0-9]/.test(word?.text) && (!finite(word.start) || !finite(word.end)));
+    fail("PLAN_ALIGNMENT_INCOMPLETE", "Некоторые фразы не имеют проверенных таймкодов. " + (missingNumbers
+      ? "В разделе «Речь» запишите числа без времени словами, как в аудио, и повторите синхронизацию."
+      : "Исправьте синхронизацию перед планированием всего текста."));
   }
   const compact = toModelContext(snapshot);
   const selected = snapshot.selectedLayer;

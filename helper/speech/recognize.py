@@ -2,6 +2,7 @@
 
 import math
 import os
+import wave
 from pathlib import Path
 
 from alignment_core import ValidationError, source_words
@@ -14,6 +15,24 @@ WEIGHTS_BYTES = 1617884929
 WEIGHTS_SHA256 = "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
 MODEL_FILES = ("model.bin", "config.json", "tokenizer.json", "vocabulary.json", "preprocessor_config.json")
 VAD_OPTIONS = {"min_speech_duration_ms": 300, "min_silence_duration_ms": 500, "speech_pad_ms": 160}
+
+
+def whisper_input(audio_path):
+    """Use Helper's mono 16 kHz PCM directly, also on existing PyAV 19 installs."""
+    if isinstance(audio_path, bytes):
+        import numpy as np
+        return np.frombuffer(audio_path, dtype="<i2").astype(np.float32) / 32768.0
+    try:
+        with wave.open(str(audio_path), "rb") as stream:
+            if (stream.getnchannels(), stream.getframerate(), stream.getsampwidth()) != (1, 16000, 2):
+                return str(audio_path)
+            import numpy as np
+            samples = np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2").astype(np.float32)
+            samples /= 32768.0
+            return samples
+    except (wave.Error, EOFError, OSError):
+        # Leave non-standard WAV containers to the original decoder.
+        return str(audio_path)
 
 
 class RecognitionError(ValidationError):
@@ -106,7 +125,7 @@ def recognize(audio_path: Path, language: str, duration: float, progress):
                                "Whisper Turbo не смог загрузить локальные веса. Проверьте модель и среду Python Helper.") from error
 
     progress("preparing", 35, "Ищу участки с речью…")
-    segments, info = model.transcribe(str(audio_path), language=language, task="transcribe",
+    segments, info = model.transcribe(whisper_input(audio_path), language=language, task="transcribe",
                                       beam_size=5, word_timestamps=True, condition_on_previous_text=False,
                                       vad_filter=True, vad_parameters=VAD_OPTIONS)
     if info.duration_after_vad <= 0:

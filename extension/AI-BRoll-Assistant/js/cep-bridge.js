@@ -13,6 +13,10 @@
         applySpeechSpeed: true,
         undoSpeechSpeed: true,
         captionInventory: true,
+        chatLayouts: true,
+        chatPosition: true,
+        chatUndo: true,
+        verifyChatCaptions: true,
         captionFonts: true,
         captionLetterStyle: true,
         captionBatch: true,
@@ -60,10 +64,11 @@
     }
 
     var RETRY_EMPTY_READ = {
-        getSelectedSpeechLayer: true, getSpeechWorkspaceContext: true,
+        getSpeechLayers: true, getSelectedSpeechLayer: true, getSpeechWorkspaceContext: true,
         getSpeechSourceContext: true, getBrollContext: true
     };
 
+    var edit=null;
     function call(method, args, timeoutMs, retried) {
         if (!HOST_METHODS[method]) {
             return Promise.reject(hostError("Неизвестная команда After Effects.", "BAD_METHOD"));
@@ -74,6 +79,14 @@
 
         var values = args || [];
         var script = "$.aiBroll." + method + "(" + values.map(quoteArgument).join(",") + ")";
+        var transaction=edit,group="";
+        if(transaction && (/^(captionBatch|motionReplace|motionApply|motionRepair|motionUndo)$/.test(method) ||
+            method==="chatLayouts" && !/^(inspect|audit)$/.test(values[3]) ||
+            method==="chatPosition" && values[7])){
+            group=transaction.prefix+"-"+(++transaction.index);
+            script="$.aiBroll.chatGroup("+[transaction.comp,transaction.file,group].map(quoteArgument).join(",")+
+                ",function(){return "+script+";})";
+        }
 
         return new Promise(function (resolve, reject) {
             var finished = false;
@@ -110,6 +123,11 @@
                     }
                     try {
                         var response = JSON.parse(raw);
+                        if(group && response?.ok && typeof response.reply==="string"){
+                            var inner=JSON.parse(response.reply);
+                            if(response.changed || inner.changed>0)transaction.labels.push(group);
+                            response=inner;
+                        }
                         if (!response || response.ok !== true) {
                             var detail = response && response.error;
                             reject(hostError(
@@ -159,12 +177,21 @@
             try{args=await global.AIBrollSpeechLayer.args(method==="getSpeechSpeedContext" || pin);}
             catch(e){
                 // Keep native undo available for an explicitly selected damaged speed pair.
-                if(e.code!=="NO_LAYER_SELECTED" || (method!=="getSpeechSpeedUndoContext" && method!=="undoSpeechSpeed"))throw e;
+                if((!e.missingChoice && e.code!=="NO_LAYER_SELECTED") || (method!=="getSpeechSpeedUndoContext" && method!=="undoSpeechSpeed"))throw e;
             }
         }
         return call(method,(values||[]).concat(args),timeout);
     }
     global.AIBrollCEP = {
+        beginChatEdit:function(t){
+            if(edit)throw Error("Дождитесь завершения текущей правки.");
+            const bytes=window.crypto.getRandomValues(new Uint8Array(6));
+            const prefix="BR-"+Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+            edit={prefix,index:0,labels:[],comp:t.compositionId,file:t.projectFile};
+            return edit.labels;
+        },
+        endChatEdit:function(){edit=null;},
+        undoChatEdit:function(t,label,single){return call("chatUndo",[t.compositionId,t.projectFile,label,single?1:0],120000);},
         getSpeechLayers: function(){return call("getSpeechLayers",[]);},
         available: function () {
             return !!(global.__adobe_cep__ && typeof global.__adobe_cep__.evalScript === "function");
@@ -182,6 +209,16 @@
             return call("getSpeechSourceContext", [compId, projectFile, layerId]);
         },
         captionInventory: function () { return call("captionInventory", []); },
+        chatLayouts: function (c, speaker, mode, selection, token) {
+            return call("chatLayouts",[c.compId,c.projectFile,speaker,mode,selection||"all",token||""],180000);
+        },
+        chatPosition: function(c,speaker,scope,y,layoutToken,setToken,expected){
+            return call("chatPosition",[c.compId,c.projectFile,speaker,scope,y,layoutToken||"",setToken,expected||""],120000);
+        },
+        verifyChatCaptions: function (c,s,spec) {
+            return call("verifyChatCaptions",[c.compId,c.projectFile,s.Font,s.Box?s.Background:"",s.Roundness,
+                spec?.selected?1:0,spec?.decorate===false?0:1],90000);
+        },
         motionContext: function (options) { return call("motionContext", options ? [JSON.stringify(options)] : []); },
         motionApply: function (payload) { return call("motionApply", [JSON.stringify(payload)], 180000); },
         motionInspect: function (payload) { return call("motionInspect", [JSON.stringify(payload)]); },

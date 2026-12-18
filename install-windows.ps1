@@ -21,6 +21,8 @@ $report = [ordered]@{
     cepVersion = $null
     cepVersionSource = $null
     panelBackupCreated = $false
+    editorBackupCreated = $false
+    editorBackupVerified = $false
     panelInstallerCompleted = $false
     unsignedPanelRequested = $EnableUnsignedPanel.IsPresent
     unsignedPanelSettingWritten = $false
@@ -181,10 +183,21 @@ try {
         Write-Host "Previous panel backed up: $backup"
     }
 
+    $report.stage = 'editor_backup'
+    $failureCode = 'EDITOR_BACKUP_FAILED'
+    $saveEditor = Join-Path $PSScriptRoot 'backup-editor-data.ps1'
+    $editorBackup = & $saveEditor
+    $report.editorBackupCreated = [bool]$editorBackup
     $report.stage = 'panel'
     $failureCode = 'PANEL_INSTALL_FAILED'
     & $installer
     $report.panelInstallerCompleted = $true
+    if ($editorBackup) {
+        $report.stage = 'editor_verify'
+        $failureCode = 'EDITOR_VERIFY_FAILED'
+        & $saveEditor -Verify $editorBackup
+        $report.editorBackupVerified = $true
+    }
     if ($EnableUnsignedPanel) {
         $report.stage = 'cep_settings'
         $failureCode = 'CEP_SETTING_FAILED'

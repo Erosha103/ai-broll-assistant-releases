@@ -267,7 +267,7 @@ function createPinterestBrowser({ profileDirectory, chromePath, spawnImpl = spaw
       const url = new URL("https://www.pinterest.com/search/pins/");
       url.searchParams.set("q", query.trim());
       await navigate(url.href, { headless: true, signal, deadline, onRecovery });
-      let recoveries = 0;
+      let recoveries = 0, loginSince = null;
       let scrolls = 0, lastScrollAt = now(), stableSince = now(), snapshot = '', lastScrollSeen = 0, stagnantScrolls = 0;
       while (now() < deadline && found.size < (onCandidates ? 240 : 24)) {
         try {
@@ -277,21 +277,32 @@ function createPinterestBrowser({ profileDirectory, chromePath, spawnImpl = spaw
             visibility: state?.visibility, rows: state?.rows?.length || 0, scrolls, profileControl: !!state?.profileControl,
             login: !!state?.login, blocked: !!state?.blocked, loading: !!state?.loading });
           // Navigation can still expose the previous document for a few frames.
-          if (state?.url === "about:blank" || state?.url?.includes("/login/")) {
-            if (now() - lastScrollAt > 10000) throw new PinterestError("PINTEREST_AUTH_REQUIRED", "Войдите в Pinterest через кнопку в этой карточке, затем повторите поиск.", 401);
+          if (state?.url === "about:blank") {
+            if (now() - lastScrollAt > 10000) throw new PinterestError("PINTEREST_TEMPORARY_UNAVAILABLE", "Pinterest не загрузил страницу. Повторите поиск позже.", 503);
             await pause(350, signal);
             continue;
           }
           const documentUrl = pinterestPage(state?.url);
           if (!documentUrl)
             throw new PinterestError("PINTEREST_PAGE_FAILED", "Браузер вышел за пределы Pinterest. Откройте вход из панели.");
+          if (state?.blocked) throw new PinterestError("PINTEREST_VERIFICATION_REQUIRED", "Pinterest просит проверку. Откройте браузер кнопкой «Войти в Pinterest» и завершите её вручную.");
+          if (/^\/login(?:\/|$)/.test(documentUrl.pathname))
+            throw new PinterestError("PINTEREST_AUTH_REQUIRED", "Нажмите «Войти в Pinterest» в карточке, завершите вход и повторите поиск.", 401);
           if (documentUrl.pathname !== "/search/pins/" || documentUrl.searchParams.get("q") !== query.trim()) {
             if (now() - lastScrollAt > 10000) throw new PinterestError("PINTEREST_PAGE_FAILED", "Pinterest не открыл нужную выдачу. Повторите поиск.");
             await pause(350, signal);
             continue;
           }
-          if (state?.blocked) throw new PinterestError("PINTEREST_VERIFICATION_REQUIRED", "Pinterest просит проверку. Откройте браузер кнопкой «Войти в Pinterest» и завершите её вручную.");
-          if (state?.login) throw new PinterestError("PINTEREST_AUTH_REQUIRED", "Войдите в Pinterest через кнопку в этой карточке, затем повторите поиск.", 401);
+          // The sign-in control can flash before the persistent profile
+          // loads. Re-read the same page without consuming pins or logging in.
+          if (state?.login) {
+            if (loginSince === null) loginSince = now();
+            if (now() - loginSince >= 1400)
+              throw new PinterestError("PINTEREST_AUTH_REQUIRED", "Нажмите «Войти в Pinterest» в карточке, завершите вход и повторите поиск.", 401);
+            await pause(350, signal);
+            continue;
+          }
+          loginSince = null;
           const batch = [];
           for (const row of state?.rows || []) {
             const pin = pinIdentity(row.pinUrl), thumbnail = pinterestImage(row.thumbnailUrl), image = pinterestImage(row.imageUrl);

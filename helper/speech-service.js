@@ -78,13 +78,14 @@ function cleanComposition(raw) {
 
 function cleanLayer(raw, composition) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new SpeechError("NO_LAYER", "Выделите один видеослой с речью на таймлайне.");
+    throw new SpeechError("NO_LAYER", "Выделите один слой с речью на таймлайне.");
   }
-  if (raw.sourceType !== "FileSource" || raw.sourceHasVideo !== true) {
-    throw new SpeechError("UNSUPPORTED_SOURCE", "Выделите слой с локальным исходным видеофайлом.");
+  const audioOnly = raw.sourceHasVideo === false && typeof raw.sourcePath === "string" && /\.(wav|mp3)$/i.test(raw.sourcePath);
+  if (raw.sourceType !== "FileSource" || (!audioOnly && raw.sourceHasVideo !== true) || (audioOnly && raw.alignedAudioPath != null)) {
+    throw new SpeechError("UNSUPPORTED_SOURCE", "Выберите локальное видео с речью, WAV или MP3.");
   }
   if (raw.hasAudio !== true || raw.sourceHasAudio !== true || raw.audioEnabled !== true) {
-    throw new SpeechError("NO_LAYER_AUDIO", "У выбранного видеослоя нет включённого исходного звука.");
+    throw new SpeechError("NO_LAYER_AUDIO", "У выбранного слоя нет включённого исходного звука.");
   }
   if (raw.timeRemapEnabled === true) {
     throw new SpeechError("TIME_REMAP_UNSUPPORTED", "Для слоя включён Time Remapping. Выберите слой без изменения времени.");
@@ -120,7 +121,7 @@ function cleanLayer(raw, composition) {
   // Do not clamp a missing part of the source without also shifting the
   // composition offset: that would silently make every word time incorrect.
   if (sourceStart < -1e-6 || sourceEnd > raw.sourceDurationSeconds + 1e-6 || sourceEnd <= sourceStart) {
-    throw new SpeechError("SOURCE_RANGE", "Видимый участок слоя выходит за границы исходного видео. Проверьте обрезку и смещение.");
+    throw new SpeechError("SOURCE_RANGE", "Участок слоя выходит за границы исходного файла. Проверьте обрезку и смещение.");
   }
   return {
     index: Number.isSafeInteger(raw.index) ? raw.index : null,
@@ -129,6 +130,7 @@ function cleanLayer(raw, composition) {
     name: typeof raw.name === "string" ? raw.name.slice(0, 500) : "",
     sourceName: typeof raw.sourceName === "string" ? raw.sourceName.slice(0, 500) : path.basename(raw.sourcePath),
     sourcePath: path.resolve(raw.sourcePath),
+    ...(audioOnly ? { audioOnly: true } : {}),
     ...(alignedAudio ? { alignedAudioPath: path.resolve(alignedAudio) } : {}),
     sourceDurationSeconds: raw.sourceDurationSeconds,
     startTime: raw.startTime, inPoint: raw.inPoint, outPoint: raw.outPoint,
@@ -196,12 +198,12 @@ async function probeMedia(mediaPath, ffprobePath, composition, layer) {
   let stat;
   try { stat = await fs.stat(mediaPath); } catch (error) {
     if (["EACCES", "EPERM", "EBUSY"].includes(error.code)) {
-      throw new SpeechError(error.code, "Не удалось прочитать исходный видеофайл. Проверьте доступ к файлу и его папке.", 403);
+      throw new SpeechError(error.code, "Не удалось прочитать исходный файл. Проверьте доступ к файлу и его папке.", 403);
     }
-    throw new SpeechError("SOURCE_NOT_FOUND", "Исходный видеофайл не найден на диске.");
+    throw new SpeechError("SOURCE_NOT_FOUND", "Исходный файл не найден на диске.");
   }
   if (!stat.isFile() || stat.size === 0) {
-    throw new SpeechError("INVALID_SOURCE", "Исходный видеофайл пуст или недоступен.");
+    throw new SpeechError("INVALID_SOURCE", "Исходный файл пуст или недоступен.");
   }
   let probe;
   try {
@@ -213,22 +215,24 @@ async function probeMedia(mediaPath, ffprobePath, composition, layer) {
     throw new SpeechError("FFPROBE_NOT_FOUND", "Не удалось запустить FFprobe. Проверьте установку FFmpeg.", 503);
   }
   if (probe.code !== 0 || probe.timedOut) {
-    throw new SpeechError("SOURCE_PROBE_FAILED", "FFprobe не смог прочитать исходное видео.");
+    throw new SpeechError("SOURCE_PROBE_FAILED", "FFprobe не смог прочитать исходный файл.");
   }
   let metadata;
   try { metadata = JSON.parse(probe.stdout); } catch (_) {
-    throw new SpeechError("SOURCE_PROBE_FAILED", "FFprobe вернул некорректные сведения о видео.");
+    throw new SpeechError("SOURCE_PROBE_FAILED", "FFprobe вернул некорректные сведения о файле.");
   }
   const streams = Array.isArray(metadata.streams) ? metadata.streams : [];
   const video = streams.find(item => item.codec_type === "video");
   const audio = streams.find(item => item.codec_type === "audio");
-  if (!video) throw new SpeechError("NO_VIDEO_STREAM", "Исходный файл не содержит видеопотока.");
-  if (!audio) throw new SpeechError("NO_AUDIO_STREAM", "Исходный видеофайл не содержит аудиодорожки.");
+  if (!video && !layer.audioOnly) throw new SpeechError("NO_VIDEO_STREAM", "Исходный файл не содержит видеопотока.");
+  if (!audio) throw new SpeechError("NO_AUDIO_STREAM", "Исходный файл не содержит аудиодорожки.");
   if (!Number.isSafeInteger(audio.index) || audio.index < 0) {
     throw new SpeechError("SOURCE_PROBE_FAILED", "Не удалось определить аудиодорожку исходного файла.");
   }
-  const videoStart = Number(video.start_time || metadata.format?.start_time || 0);
   const audioStart = Number(audio.start_time || metadata.format?.start_time || 0);
+  // A standalone MP3 may have encoder delay and an attached cover image.
+  // Its clock is the first decoded audio sample, regardless of the cover.
+  const videoStart = layer.audioOnly ? audioStart : Number(video.start_time || metadata.format?.start_time || 0);
   const fileDuration = Number(metadata.format?.duration);
   const tolerance = Math.max(composition.frameDuration * 2, 0.12);
   // Do not silently drop a meaningful leading audio gap when atrim resets PTS.
@@ -237,7 +241,7 @@ async function probeMedia(mediaPath, ffprobePath, composition, layer) {
     throw new SpeechError("STREAM_OFFSET", "Начало аудио и видео в исходном файле различается. Для точных таймкодов подготовьте файл с синхронными дорожками.");
   }
   if (Number.isFinite(fileDuration) && layer.sourceEndSeconds > fileDuration + tolerance) {
-    throw new SpeechError("SOURCE_RANGE", "Выбранный участок выходит за длительность исходного видео.");
+    throw new SpeechError("SOURCE_RANGE", "Выбранный участок выходит за длительность исходного файла.");
   }
   return { audioStreamIndex: audio.index, videoStartTime: videoStart };
 }
@@ -334,7 +338,11 @@ function createSpeechService(options = {}) {
           // Windows CPU PyTorch 2.8 GELU can terminate natively (0xC0000005)
           // with parallel kernels. Scope the verified single-thread workaround
           // to this worker; never change the parent/AE/user environment.
-          ...(process.platform === "win32" ? { OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1" } : {})
+          ...(process.platform === "win32" ? {
+            SystemRoot: process.env.SystemRoot || process.env.WINDIR || "C:\\Windows",
+            WINDIR: process.env.WINDIR || process.env.SystemRoot || "C:\\Windows",
+            OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1"
+          } : {})
         }
       });
     } catch (_) {
@@ -441,6 +449,8 @@ function createSpeechService(options = {}) {
       try { await fs.writeFile(inputFile, JSON.stringify(workerInput), { encoding: "utf8", mode: 0o600 }); }
       catch (error) { throw speechStorageError(error); }
       job.result = await runWorker(inputFile, resultFile, statusFile);
+      if (typeof job.selection.layer.sourceVersion === "string" && /^\d+\/\d+$/.test(job.selection.layer.sourceVersion))
+        job.result.audio.sourceVersion = job.selection.layer.sourceVersion;
       if (input.layer.alignedAudioPath) job.result.audio.speedTake = path.basename(input.layer.alignedAudioPath);
       // Keep the completed result even when CEP was closed during alignment.
       // A disk/conflict failure is not a failed alignment and must not erase it.
@@ -492,7 +502,9 @@ function createSpeechService(options = {}) {
   async function prepareJob(raw) {
     const input = validateStartInput(raw);
     let workspaceTarget = null, workspaceExpectedRevision = 0, persistenceWarning = null;
-    if (workspaceStore) {
+    // An untitled AE project has no durable key yet. CEP can bind the
+    // result after the first Save, subject to the usual source checks.
+    if (workspaceStore && input.composition.projectFile) {
       try {
         workspaceTarget = targetOf({ projectFile: input.composition.projectFile, compositionId: input.composition.itemId });
         startingWorkspaceKey = targetKey(workspaceTarget);

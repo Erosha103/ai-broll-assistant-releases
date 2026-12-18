@@ -39,6 +39,7 @@ function speedInput(raw) {
   // is applied before the render boundary, on the entire selected source range.
   const layer = cleanLayer(raw?.layer, raw?.layer?.outPoint > composition.durationSeconds ?
     {...composition, durationSeconds:raw.layer.outPoint} : composition);
+  if (layer.audioOnly) throw new SpeechError("UNSUPPORTED_SOURCE", "Изменение скорости доступно только для видео.");
   const rate = raw.rate;
   if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 1 || rate > 2) {
     throw new SpeechError("SPEED_RANGE", "Задайте скорость от 1× до 2×.");

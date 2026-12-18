@@ -1220,4 +1220,5 @@
     api.motionAudit=function(raw){return respond(function(){return auditReview(read(raw));});};
     api.motionRepair=function(raw){return respond(function(){return repair(read(raw));});};
     api.motionFinishReview=function(raw){return respond(function(){return finishReview(read(raw));});};
+    return {bounds:textBounds};
 })

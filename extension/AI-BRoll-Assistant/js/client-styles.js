@@ -455,6 +455,28 @@
         render();
         return {current:function(){return chosen;},disable:function(value){client.disabled=select.disabled=value||!!spec.style;if(reset)reset.disabled=value;}};
     }
-    window.AIBrollStyles={selector:selector,catalog:function(){return store;}};
+    async function chatDraft(title,rule,client){
+        if(!client || busy || testing || dirty)throw Error("Выберите клиента и сохраните открытые правки стиля.");
+        const find=rows=>rows.filter(r=>r.title.toLowerCase()===title.toLowerCase());
+        const matches=find((await request("list")).styles);
+        if(matches.length>1||matches[0]?.archived)throw Error("Проверьте одноимённые стили и архив.");
+        const previous=matches.length?(await request("get",{id:matches[0].id})).profile:null;
+        const base=previous?(previous.draft||previous.versions[previous.versions.length-1]):{title,description:"",clients:[client],rules:[]};
+        if(previous && (!base.clients.includes(client)||!rule))throw Error("Проверьте клиента и новое правило для существующего стиля.");
+        const body={title:base.title,description:base.description,clients:base.clients,rules:base.rules.slice()};
+        if(previous)Object.assign(body,{id:previous.id,edition:previous.edition});
+        if(rule&&!body.rules.some(r=>r.text===rule))body.rules.push({section:"instructions",level:"preferred",
+            slot:"Правка "+(body.rules.length+1),text:rule,topics:[],confidence:"high"});
+        return {existing:!!previous,async apply(){
+            if(busy||testing||dirty||window.AIBrollProfile.client()!==client)throw Error("Проверьте клиента и сохраните открытый стиль.");
+            busy=true;setBusy();
+            try{
+                if(!previous&&find((await request("list")).styles).length)throw Error("Уже появился стиль с таким именем.");
+                const result=await request(previous?"update":"create",body);
+                set(result.profile);await refresh();
+            }finally{busy=false;setBusy();}
+        }};
+    }
+    window.AIBrollStyles={selector:selector,catalog:function(){return store;},chatDraft};
     document.addEventListener("DOMContentLoaded",wire);
 }());

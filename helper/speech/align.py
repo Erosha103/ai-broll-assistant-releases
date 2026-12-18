@@ -276,8 +276,9 @@ def load_dependencies(root: Path, language: str = "ru") -> Any:
 
 
 def align_transcript(words, language, model, metadata, audio_path, audio_duration, whisperx, status_path):
+    from english_text import merge_aligned
     if language == "en":
-        from english_text import model_tokens, merge_aligned
+        from english_text import model_tokens
         indices, tokens = model_tokens(words, metadata["dictionary"])
     else:
         indices, tokens = model_words(words, metadata["dictionary"])
@@ -304,7 +305,7 @@ def align_transcript(words, language, model, metadata, audio_path, audio_duratio
         raise ValidationError(
             "Модель не смогла сопоставить все слова. Проверьте расшифровку и попробуйте снова."
         )
-    return merge_aligned(indices, aligned_words) if language == "en" else dict(zip(indices, aligned_words))
+    return merge_aligned(indices, aligned_words)
 
 
 def align_prepared_text(words, language, audio_path, audio_duration, status_path):

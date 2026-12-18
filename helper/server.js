@@ -350,6 +350,7 @@ async function handleRequest(request, response, operations = {}) {
       ok: true,
       mode: "live",
       helperPid: process.pid,
+      assemblyScheduler: 1,
       sessionDiscovery: "process-file-v1",
       version: require("./package.json").version,
       keyConfigured: Boolean(magnificApiKey),
@@ -361,6 +362,8 @@ async function handleRequest(request, response, operations = {}) {
       stockDownloadJobs: "background-v1",
       materialPlanning: "unified-materials-1.5",
       autoStudio: "v2",
+      chatCommands: "edit-batch-v1",
+      dictation: "pcm-180-codex-v1",
       editingProfile: "client-v1",
       editingModel: EDITING_MODEL,
       photoVariants: "four-options-v1",
@@ -412,6 +415,10 @@ async function handleRequest(request, response, operations = {}) {
     if (scope.operation) recordDiagnostic(scope.operation, "started");
   }
   try {
+    if(request.method==="POST" && url.pathname==="/auto/schedule"){
+      const body=await readJsonBody(request,24*1024);
+      writeJson(response,200,{ok:true,...require("./assembly-scheduler").scheduler.update(body)});return;
+    }
     if(request.method==="POST" && url.pathname==="/auto/learn"){
       const body=await readJsonBody(request,512*1024);
       const result=await require("./auto-studio").learn(body,operations.brollService||brollService);
@@ -422,7 +429,7 @@ async function handleRequest(request, response, operations = {}) {
     }
     if(request.method==="POST" && ["/auto/command","/auto/voice"].includes(url.pathname)){
       const action=url.pathname.slice(6);
-      const body=await readJsonBody(request,action==="voice"?1300000:128000);
+      const body=await readJsonBody(request,action==="voice"?require("./dictation-audio").MAX_BASE64+128:512000);
       const result=await require("./auto-studio").handle(action,body);
       writeJson(response,200,{ok:true,...result});return;
     }

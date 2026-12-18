@@ -10,7 +10,7 @@
     var bundledFonts={"Montserrat-MediumItalic":"Montserrat-MediumItalic.ttf","Montserrat-SemiBold":"Montserrat-SemiBold.ttf"};
     var templates=[], lastProject="", applying=false, stylesKey="aibroll-caption-styles-v1";
     var defaults={Font:"ArialMT",Size:68,Fill:"#ffffff",Stroke:"#101010",Outline:3,Accent:"#ffce46",
-        Y:80,Animation:"static",Box:false,Background:"#191919",Shadow:false};
+        Y:80,Animation:"static",Box:false,Background:"#191919",Roundness:8,Shadow:false};
     var stock={
         "Простой":defaults,
         "Контрастный":Object.assign({},defaults,{Box:true,Outline:0,Size:74,Shadow:true}),
@@ -59,6 +59,7 @@
         el("AllaWidthSetting").hidden=!alla;
     }
     function setStyle(s) {
+        el("Roundness").value=s.Roundness??8;
         Object.keys(defaults).forEach(function (k) {
             if (!Object.prototype.hasOwnProperty.call(s,k)) return;
             if (typeof defaults[k]==="boolean") el(k).checked=!!s[k]; else el(k).value=s[k];
@@ -233,10 +234,10 @@
             if(n!==el("Cancel")) n.disabled=busy;
         });
         var incomplete=!previewValid || !preview || preview.emptyEdits>0;
-        el("Create").disabled=busy || incomplete;
+        el("Create").disabled=busy || incomplete || !!previewInput?.changedSource;
         el("Replace").disabled=busy || incomplete;
         el("SaveDraft").disabled=busy || incomplete;
-        el("Text").disabled=busy || incomplete;
+        el("Text").disabled=busy || incomplete || !!previewInput?.changedSource;
         el("Cancel").hidden=!applying;
         el("Review").setAttribute("aria-disabled",String(!previewValid));
         ["Prev","Next","Play","Time","Edit"].forEach(function(name){el(name).disabled=busy || !previewValid;});
@@ -280,7 +281,13 @@
             if(animation==="fade")ctx.globalAlpha=cueFrames>=4
                 ? Math.min(progress,(cue.b-frame)*c.frameDuration/transition) : progress;
             var lineH=size*1.18;
-            if(s.Box){ctx.fillStyle=s.Background;ctx.fillRect(-mw/2-14*scale,-lineH*lines.length/2-9*scale,mw+28*scale,lineH*lines.length+18*scale);}
+            if(s.Box){
+                const bw=mw+28*scale,bh=lineH*lines.length+18*scale,r=Math.min(bw/2,bh/2,s.Roundness*scale);
+                ctx.fillStyle=s.Background;ctx.beginPath();ctx.moveTo(-bw/2+r,-bh/2);
+                ctx.arcTo(bw/2,-bh/2,bw/2,bh/2,r);ctx.arcTo(bw/2,bh/2,-bw/2,bh/2,r);
+                ctx.arcTo(-bw/2,bh/2,-bw/2,-bh/2,r);ctx.arcTo(-bw/2,-bh/2,bw/2,-bh/2,r);
+                ctx.closePath();ctx.fill();
+            }
             ctx.textBaseline="middle";var offset=0, sec=frame*c.frameDuration;
             var letterEnd=preview.options.mode==="split" || Number(value("Template"))
                 ? cue.text.length : revealedCharacters(letterKeys,(frame-cue.a)*c.frameDuration,(cueFrames-1)*c.frameDuration,cue.text);
@@ -331,14 +338,22 @@
         var input=await AIBrollSpeech.planningInputs(true);
         var layer=input.aeContext.layer;
         return {source:input.alignment, key:JSON.stringify([input.alignment.sourceText,input.alignment.phrases,input.alignment.words,input.alignment.audio]),
-            comp:input.aeContext.composition,clip:layer && {start:layer.inPoint,end:layer.outPoint,layerId:layer.id}};
+            comp:input.aeContext.composition,clip:layer && {start:layer.inPoint,end:layer.outPoint,layerId:layer.id,speechStamp:input.aeContext.speechStamp}};
     }
-    async function prepare(inventory) {
+    async function prepare(inventory,allowSync) {
         var previous=previewInput;
         previewInput=null; previewValid=false; updateButtons();
         var inv=inventory || await AIBrollCEP.captionInventory(), c=inv.composition, source, stamp, clip;
         updateTemplates(inv);
         if(value("Source")==="speech") {
+            if(allowSync){
+                var selected=await AIBrollCEP.getSelectedSpeechLayer(true);
+                if(shape(c)!==shape(selected.composition))throw Error("Изменилась композиция. Повторите предпросмотр.");
+                message("Проверяю речь выбранного слоя…");
+                if(!await AIBrollSpeech.ensureCaptionSpeech(selected)){
+                    message("Подготовка отменена. Титры оставлены без изменений.");return;
+                }
+            }
             var data=await speechInputs();
             if(shape(c)!==shape(data.comp))throw Error("Изменилась композиция. Повторите предпросмотр.");
             source=data.source; stamp=data.key; clip=data.clip;
@@ -348,10 +363,17 @@
             clip=inv.selectedVideo || {start:source[0].start,end:source[source.length-1].end,layerId:0};
         }
         if(!clip || !Number.isFinite(clip.start) || !Number.isFinite(clip.end)) throw Error("Не удалось определить границы ролика.");
-        clip={start:Math.max(0,clip.start),end:Math.min(c.durationSeconds,clip.end),layerId:clip.layerId};
+        clip={start:Math.max(0,clip.start),end:Math.min(c.durationSeconds,clip.end),layerId:clip.layerId,speechStamp:clip.speechStamp};
         if(clip.end<=clip.start) throw Error("Ролик находится за границами композиции.");
         var edits=previous && shape(previous.comp)===shape(c) && previous.stamp===stamp ? previous.edits : new Map();
-        previewInput={comp:c,source:source,stamp:stamp,edits:edits,clip:clip};
+        previewInput={comp:c,source:source,stamp:stamp,edits:edits,clip:clip,
+            speechStamp:value("Source")==="speech"?window.AIBrollSpeechLayer?.stamp():null};
+        if(clip.speechStamp && inv.rows.length){
+            try{
+                var priorSource=window.localStorage.getItem("aibroll-caption-source:"+compKey(c));
+                previewInput.changedSource=!!priorSource && priorSource!==clip.speechStamp;
+            }catch(_){}
+        }
         refreshPreview();
     }
     function refreshPreview() {
@@ -388,6 +410,7 @@
         locate(priorFrame);updateButtons();
         if(wasPlaying && frame<doc.cues[doc.cues.length-1].b-1) startPlayback();
         if(preview.emptyEdits) message("Заполните пустые реплики перед сохранением или вставкой.","error");
+        else if(input.changedSource)message("Для нового слоя подготовлено реплик: "+doc.cues.length+". Нажмите «Заменить титры», чтобы обновить старый набор.");
         else message(c.compName+" · "+doc.cues.length+" реплик"+
             (doc.warnings.length?" · Проверить: "+doc.warnings.length:""));
     }
@@ -455,6 +478,7 @@
             throw Error("Для анимации букв выберите текстовые слои и разбивку без отдельных слоёв слов.");
         function within(r){return wanted!=="selected" || r.selected;}
         if(usesPreview) {
+            if(!replacing && previewInput?.changedSource)throw Error("У прежних титров другой источник. Нажмите «Заменить титры».");
             if(!previewValid || !preview || shape(c)!==shape(preview.comp))throw Error("Подготовьте предпросмотр для активной композиции.");
             if(opts.work && (c.workAreaStart!==preview.comp.workAreaStart || c.workAreaDuration!==preview.comp.workAreaDuration))
                 throw Error("Рабочая область изменилась. Подготовьте предпросмотр заново.");
@@ -472,6 +496,8 @@
                 return Object.assign({},r,{text:edit.to,spans:[]});
             });
         } else rows=inv.rows.filter(function(r){return within(r) && (operation!=="style" || !r.template);}).map(function(r){return Object.assign({text:" ",spans:[]},r);});
+        if(automatic?.selection!==undefined && rows.map(r=>r.nativeId).sort().join(",")!==automatic.selection)
+            throw Error("Изменилось выделение титров. Оформление не изменено.");
         if(operation==="style" && (s.Letter.length || reference) && rows.some(function(r){return /^s/.test(r.id);}))
             throw Error("Анимация букв применяется к титрам без разделения на отдельные слои слов.");
         if(!rows.length && !(operation==="remove" && !inv.rows.length && (inv.root || inv.nested))) {
@@ -485,7 +511,9 @@
         }
         if(!automatic && !replacing && !await AIBrollDialog.confirm(c.compName+" · "+labels[operation]+" · реплик: "+rows.length+".",
                 {title:"Субтитры в After Effects",acceptLabel:labels[operation]}))return;
-        if(!replacing && usesPreview && value("Source")==="speech" && (await speechInputs()).key!==preview.stamp)
+        if(!automatic && replacing && previewInput?.changedSource && !await AIBrollDialog.confirm(
+            "Заменить титры прежнего источника? Ручные правки в них будут заменены.",{acceptLabel:"Заменить титры"}))return;
+        if(!automatic && usesPreview && value("Source")==="speech" && (await speechInputs()).key!==preview.stamp)
             throw Error("Речь изменилась во время подтверждения. Обновите предпросмотр.");
         var clip=creating && opts.clip;
         var range=clip ? [clip.start,clip.end,clip.layerId] : [];
@@ -507,13 +535,13 @@
             }).join("\n");
             await AIBrollCEP.captionBatch([c.compId,c.projectFile,action,nested?"nested":"flat",el("Root").checked?1:0,
                 s.Font,reference?Math.max(4,AIBrollCaptions.referenceSize(s.Size,c.width,c.height)):s.Size,s.Fill,s.Stroke,s.Outline,+s.Y/100,s.Animation,s.Accent,s.Box?1:0,s.Background,s.Shadow?1:0,
-                template,first,second,c.durationSeconds,c.frameDuration,c.width,c.height,payload,el("Decorate").checked?1:0,
+                template,first,second,c.durationSeconds,c.frameDuration,c.width,c.height,payload,(automatic?.decorate??el("Decorate").checked)?1:0,
                 s.Letter.map(function(key){return key.join(",");}).join(";"),s.ColumnWidth||0,
-                range.join("\t"),replacing ? inv.setToken : ""]);
+                range.join("\t"),replacing || automatic && (operation==="style" || operation==="text") ? inv.setToken : "",clip && clip.speechStamp || "",s.Roundness]);
         }
         try {
-            if(replacing) {
-                message("Замена титров в AE…");
+            if(replacing || automatic && (operation==="style" || operation==="text")) {
+                message(replacing?"Замена титров в AE…":labels[operation]+" в AE…");
                 await batch(operation,rows);
                 done=rows.length;
             } else for(var i=0;i<rows.length && !cancelled;i+=20){
@@ -535,10 +563,101 @@
         if((replacing && result.size!==rows.length) || rows.slice(0,done).some(function(r){
             var l=result.get(r.id);return operation==="remove"?!!l:!l || (automatic?.changes && l.text!==r.text) || (creating && (l.a!==r.a || l.b!==r.b));
         }))throw Error("Проверка слоёв после команды не совпала. Обновите предпросмотр.");
+        if(!cancelled && (creating || !checked.rows.length)){
+            try{
+                var binding="aibroll-caption-source:"+compKey(c);
+                if(creating && clip.speechStamp)window.localStorage.setItem(binding,clip.speechStamp);
+                else window.localStorage.removeItem(binding);
+            }catch(_){}
+            if(previewInput)previewInput.changedSource=false;
+        }
         message((cancelled?"Остановлено. ":"Готово. ")+labels[operation]+": "+done+". Субтитров в AE: "+checked.rows.length+".","success");
     }
-    function inventoryKey(inv){return JSON.stringify([shape(inv.composition),inv.setToken,inv.rows.map(function(r){return [r.id,r.text];})]);}
+    function inventoryKey(inv){return JSON.stringify([shape(inv.composition),inv.setToken,inv.rows.map(function(r){return [r.id,r.text,r.font];})]);}
+    function presetStyle(name){
+        return library.custom.find(p=>p.name===name)?.style || (Object.prototype.hasOwnProperty.call(stock,name)&&stock[name]);
+    }
+    function saveCustom(n,current){
+        const entry={name:n,style:current},custom=library.custom.some(p=>p.name===n)
+            ?library.custom.map(p=>p.name===n?entry:p):library.custom.concat(entry);
+        storeLibrary(Object.assign({},library,{custom,current,preset:n}));catalog(n);
+    }
+    async function chatStyle(step,rows=[]){
+        const opts=Object.fromEntries(step.options.map(o=>[o.name,o.value])), name=step.target.trim();
+        const base=opts.base||name, old=presetStyle(base);
+        if(opts.base&&!old)throw Error("Нет стиля «"+base+"».");
+        const custom=!!name&&(!presetStyle(name)||step.options.length>0||step.value==="save");
+        if(custom&&(Object.prototype.hasOwnProperty.call(stock,name)||/[\x00-\x1f]/.test(name)))
+            throw Error("Выберите другое имя для своего стиля.");
+        const s=Object.assign({Letter:[],Roundness:8},old||(custom?{...defaults,Outline:0,Y:89}:style()));
+        // A picker choice in AE can differ from the last saved panel defaults.
+        if(step.value==="style" && !base && !opts.font){
+            const live=new Set(rows.filter(r=>!r.template && r.font).map(r=>r.font));
+            if(live.size===1)s.Font=live.values().next().value;
+            if(live.size>1)throw Error("В титрах несколько шрифтов. Чтобы сохранить их, оформите группы отдельно в полном режиме.");
+        }
+        const ranges={size:[4,800],y:[5,95],outline:[0,50],roundness:[0,200]};
+        for(const [key,val] of Object.entries(opts)){
+            if(key==="base")continue;
+            const prop=key[0].toUpperCase()+key.slice(1);
+            if(key==="font"){
+                const norm=t=>String(t||"").toLowerCase().replace(/рубик/g,"rubik").replace(/бол[дт]|жирный/g,"bold").replace(/[\s_-]/g,"");
+                const {fonts}=await AIBrollCEP.captionFonts();
+                const exact=fonts.find(f=>f.name===val);
+                const matches=exact?[exact]:fonts.filter(f=>[f.name,f.fullName,f.family+" "+f.face].some(x=>norm(x)===norm(val)));
+                if(matches.length!==1)throw Object.assign(Error("AE не нашёл однозначное начертание «"+val+"». Выберите замену ниже."),{fonts});
+                s.Font=matches[0].name;
+            }else if(Object.prototype.hasOwnProperty.call(ranges,key)){
+                const [a,b]=ranges[key];if(!val.trim()||!(+val>=a&&+val<=b))throw Error("Недопустимое значение "+key);
+                s[prop]=+val;
+            }else if(["fill","stroke","background"].includes(key)&&/^#[0-9a-f]{6}$/i.test(val)){
+                s[prop]=val;if(key==="background"&&!opts.box)s.Box=true;
+            }else if(["box","shadow"].includes(key)&&/^(true|false)$/.test(val))s[prop]=val==="true";
+            else if(key==="animation"&&/^(static|slide|fade|pop|elena|alla)$/.test(val)){s.Animation=val;s.Letter=[];}
+            else throw Error("Проверьте настройку "+key);
+        }
+        if(step.value!=="save" && !opts.font){
+            const {fonts}=await AIBrollCEP.captionFonts();
+            if(!fonts.some(f=>f.name===s.Font))throw Object.assign(Error("В AE отсутствует "+s.Font+". Выберите замену ниже."),{fonts});
+        }
+        const decorate=!!base || step.value!=="style" || ["background","box","roundness","shadow","animation"].some(k=>k in opts);
+        return {name,s,custom,overwrite:custom&&!!presetStyle(name),mode:step.value,decorate};
+    }
     window.AIBrollAutoCaptions={
+        chatCheckpoint(){
+            const previous=style(),preset=value("Preset"),before=library;
+            return ()=>{
+                const after=library;
+                return verifyOnly=>{
+                    if(before!==after && library!==after)throw Error("Библиотека стилей изменилась. Проверьте пресеты.");
+                    if(verifyOnly)return;
+                    if(before!==after)storeLibrary(before);
+                    setStyle(previous);catalog(preset);
+                };
+            };
+        },
+        chatStyle,
+        async applyChat(spec,target,check,token){
+            if(busy)throw Error("Дождитесь завершения операции с титрами.");
+            const {name,s,custom,mode}=spec;
+            if(mode==="replace")await this.write(name,target,check,true,token,s);
+            else if(mode==="style"){
+                busy=true;cancelled=false;stop();updateButtons();
+                const scope=el("Scope").value;
+                try{
+                    if(spec.selected && !(await AIBrollCEP.captionInventory()).rows.some(r=>r.selected&&!r.template))
+                        throw Error("Снято выделение титров. Оформление не изменено.");
+                    setStyle(s);el("Scope").value=spec.selected?"selected":"all";
+                    await apply("style",{token,check,decorate:spec.decorate,selection:spec.selection});
+                }finally{el("Scope").value=scope;busy=false;applying=false;updateButtons();}
+            }
+            if(mode!=="save"){
+                const inv=await AIBrollCEP.captionInventory();target(inv);
+                if(!inv.rows.some(r=>!r.template))throw Error("AE не подтвердил обновление текстовых слоёв.");
+                if(AIBrollCEP.verifyChatCaptions)await AIBrollCEP.verifyChatCaptions(inv.composition,s,spec);
+            }
+            if(custom){saveCustom(name,s);setStyle(s);}
+        },
         key:inventoryKey,
         correct:async function(changes,token,check){
             if(busy)throw Error("Дождитесь завершения работы с титрами.");
@@ -547,7 +666,7 @@
             finally{busy=false;applying=false;updateButtons();}
         },
         presets:function(){return Object.keys(stock).concat(library.custom.map(function(p){return p.name;}));},
-        write:async function(name,target,check,replace,expectedToken){
+        write:async function(name,target,check,replace,expectedToken,override){
             if(busy)throw Error("Субтитры уже обрабатываются.");
             busy=true;cancelled=false;stop();updateButtons();
             try {
@@ -555,8 +674,7 @@
                 target(inv);
                 if(!replace && (inv.root || inv.rows.length))return false;
                 if(replace && inventoryKey(inv)!==expectedToken)throw Error("Титры изменились. Проверьте их и повторите.");
-                var selected=library.custom.find(function(p){return p.name===name;})?.style ||
-                    (Object.prototype.hasOwnProperty.call(stock,name) && stock[name]);
+                var selected=override||presetStyle(name);
                 if(!selected)throw Error("Выберите существующий стиль субтитров.");
                 el("Source").value="speech";el("Import").hidden=true;
                 el("Range").value="all";el("Mode").value="phrase";el("Template").value="";
@@ -618,10 +736,7 @@
         click("SaveStyle",async function(){var n=value("StyleName").trim();if(!n || Object.prototype.hasOwnProperty.call(stock,n))throw Error("Введите новое название стиля.");
             var found=library.custom.find(function(p){return p.name===n;});
             if(found && !await AIBrollDialog.confirm("Перезаписать стиль «"+n+"»?",{title:"Свой стиль",acceptLabel:"Сохранить"}))return;
-            var current=style(), entry={name:n,style:current};
-            var custom=found ? library.custom.map(function(p){return p.name===n ? entry : p;}) : library.custom.concat(entry);
-            storeLibrary(Object.assign({},library,{custom:custom,current:current,preset:n}));
-            catalog(n);message("Стиль сохранён.");});
+            saveCustom(n,style());message("Стиль сохранён.");});
         click("Favorite",function(){var n=value("Preset");if(!n)return;var i=library.favorites.indexOf(n);
             var favorites=i===-1 ? library.favorites.concat(n) : library.favorites.filter(function(name){return name!==n;});
             storeLibrary(Object.assign({},library,{favorites:favorites}));catalog(n);});
@@ -652,7 +767,14 @@
         el("File").addEventListener("change",function(){var f=el("File").files[0];el("File").value="";void run(function(){return loadFile(f);});});
         el("Import").addEventListener("dragover",function(e){e.preventDefault();});
         el("Import").addEventListener("drop",function(e){e.preventDefault();var f=e.dataTransfer.files[0];void run(function(){return loadFile(f);});});
-        click("Prepare",prepare);click("Create",function(){return apply("create");});click("Replace",function(){return apply("replace");});
+        window.addEventListener("aibroll:source",function(){
+            if(!previewInput?.speechStamp || previewInput.speechStamp===window.AIBrollSpeechLayer.stamp())return;
+            stop();previewInput=null;previewValid=false;
+            el("Review").hidden=true;el("Empty").hidden=false;
+            message("Источник или его время изменились. Нажмите «Предпросмотр» для нового слоя.");
+            updateButtons();
+        });
+        click("Prepare",function(){return prepare(null,true);});click("Create",function(){return apply("create");});click("Replace",function(){return apply("replace");});
         click("Style",function(){return apply("style");});
         click("SaveDraft",saveDraft);click("LoadDraft",loadDraft);
         click("Text",function(){return apply("text");});click("Delete",function(){return apply("remove");});

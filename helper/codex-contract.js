@@ -244,8 +244,11 @@ function verifyAlignment(alignment, ae) {
 
 function verifySpeechSource(alignment, context) {
   if (!object(context)) fail("INVALID_CONTEXT", "Не получены сведения об исходном слое.");
+  const source = context.layer || context.selectedLayer;
+  if (alignment?.audio?.sourceVersion && alignment.audio.sourceVersion !== source?.sourceVersion)
+    fail("STALE_ALIGNMENT", "Исходный файл изменился. Синхронизируйте речь заново.");
   verifyAlignment(alignment, { composition: compositionFrom(context.composition),
-    selectedLayer: layerFrom(context.layer || context.selectedLayer) });
+    selectedLayer: layerFrom(source) });
 }
 
 function segmentId(phrase, index) {

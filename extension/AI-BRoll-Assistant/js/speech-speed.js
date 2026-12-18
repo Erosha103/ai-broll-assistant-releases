@@ -19,9 +19,10 @@
     }
 
     function updateControls() {
+        var blocked = !AIBrollHelper.isConnected() || (window.AIBrollSpeechLayer && (!window.AIBrollSpeechLayer.ready() || window.AIBrollSpeechLayer.audioOnly()));
         el("Rate").disabled = busy;
-        el("Preview").disabled = busy;
-        el("Apply").disabled = busy || !take;
+        el("Preview").disabled = busy || !!blocked;
+        el("Apply").disabled = busy || !!blocked || !take;
         el("Undo").disabled = busy || !undoTarget;
         el("Undo").title = undoTarget ? undoTarget.blocked || undoTarget.layerName : "";
     }
@@ -235,6 +236,10 @@
                 status("Не удалось проиграть WAV. Подготовьте прослушивание заново.", "error");
             }
         });
+        window.addEventListener("aibroll:source", updateControls);
+        window.addEventListener("aibroll:connected", updateControls);
+        window.addEventListener("aibroll:disconnected", updateControls);
+        updateControls();
         window.addEventListener("focus", checkPreview);
         void checkPreview();
         window.setInterval(checkPreview, 2000);

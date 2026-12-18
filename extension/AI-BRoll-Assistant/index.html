@@ -15,6 +15,14 @@
                 <button id="autoView" type="button" aria-pressed="false">Авто</button>
                 <button id="fullView" type="button" aria-pressed="true">Полный</button>
             </div>
+            <div id="autoActivity" data-state="idle">
+                <div class="studio-state">
+                    <strong id="autoState">Ожидание</strong>
+                    <span id="autoPhase" role="status" aria-live="polite">Ожидаю команду</span>
+                </div>
+                <span id="autoElapsed" role="timer"></span>
+                <button id="autoUndo" type="button" hidden title="Отменить последний пакет правок чата в этой композиции">↶ Откатить правку</button>
+            </div>
             <button class="quickbar-progress" id="topBarProgress" type="button" aria-live="polite" aria-disabled="true">Загрузки не запущены</button>
             <progress class="quickbar-track" id="topBarProgressTrack" max="100" value="0" aria-label="Прогресс работы" hidden></progress>
             <span class="quickbar-connection" id="topBarConnection" role="status" aria-live="polite">Helper: подключение · Magnific: ожидает</span>
@@ -58,16 +66,29 @@
                     <summary>Свой текст субтитров</summary>
                     <textarea id="autoText" rows="5" placeholder="Вставьте точную речь вместо автораспознавания" aria-label="Текст речи"></textarea>
                     <button class="button secondary" id="autoRead" type="button">Взять из «Речи»</button>
-                    <button class="button secondary" id="autoRewrite" type="button">Обновить титры</button>
                 </details>
+                <button class="button secondary" id="autoRewrite" type="button">Обновить титры</button>
                 <p>Скорость применится при первой сборке до синхронизации. Платные скачивания — с подтверждением.</p>
+                <label>Нагрузка при сборке
+                    <select id="autoLoad">
+                        <option value="eco">Экономный</option>
+                        <option value="balanced" selected>Сбалансированный</option>
+                        <option value="max">Максимальный</option>
+                    </select>
+                </label>
+                <p>До двух разных AEP. При разных настройках действует более щадящий режим. Остановка только в этом окне.</p>
+                <div hidden id="autoQueue"></div>
                 <button class="button primary" id="autoRun" type="button">Собрать ролик</button>
                 <button class="button secondary" id="autoStop" type="button" hidden>Остановить</button>
                 <progress hidden id="autoProgress" max="100"></progress>
                 <div id="autoStatus" role="status" aria-live="polite"></div>
             </div>
             <div class="studio-box">
-                <h3>Правки с Codex</h3>
+                <div class="studio-heading">
+                    <h3>Правки с Codex</h3>
+                    <button class="button secondary compact-button" id="autoCheckLayout" type="button" title="Проверить верхние вставки в AE без запроса Codex">Проверить 50/50</button>
+                </div>
+                <button class="button secondary" id="autoCenterSplit" type="button">Титры на стык 50/50</button>
                 <details id="autoModels">
                     <summary id="autoModelLabel">Модель и уровень усилий</summary>
                     <div class="studio-grid">
@@ -77,13 +98,31 @@
                     <p id="autoModelHint" role="status"></p>
                 </details>
                 <div id="autoMessages" role="log"></div>
-                <textarea id="autoPrompt" maxlength="1800" rows="2" aria-label="Правка для Codex" placeholder="Например, сделай появление плашки №3 плавнее"></textarea>
+                <button type="button" class="button secondary compact-button" id="autoClear" hidden>Очистить историю чата</button>
+                <textarea id="autoPrompt" maxlength="12000" rows="3" aria-label="Правка для Codex" placeholder="Например, чередуй 50/50 и полный экран, оформи титры белым на чёрном"></textarea>
+                <label>Расшифровка диктовки
+                    <select id="autoMicProvider">
+                        <option value="codex">Codex · отправить аудио</option>
+                        <option value="local">Whisper · на компьютере</option>
+                    </select>
+                </label>
                 <div class="studio-actions">
-                    <button id="autoMic" class="button secondary" type="button" aria-pressed="false">Диктовать</button>
+                    <button id="autoMic" class="button secondary" type="button" aria-pressed="false" aria-describedby="autoMicHint">Диктовать</button>
+                    <button id="autoMicCancel" class="button secondary" type="button" hidden>Отмена</button>
                     <button id="autoSend" class="button primary" type="button">Отправить</button>
+                </div>
+                <div id="autoMicHelp" hidden>
+                    <p id="autoMicHint" role="status" aria-live="polite"></p>
+                    <div class="studio-actions" id="autoMicActions" hidden>
+                        <button type="button" class="button secondary" id="autoMicPrivacy">Разрешить доступ</button>
+                        <button type="button" class="button secondary" id="autoMicSound">Настройки звука</button>
+                    </div>
                 </div>
                 <div id="autoProposal" hidden>
                     <div id="autoPreview"></div>
+                    <label id="autoFontChoice" hidden>Шрифт из After Effects
+                        <select id="autoFont"></select>
+                    </label>
                     <button id="autoApply" class="button primary" type="button">Применить</button>
                     <button id="autoDismiss" class="button secondary" type="button">Отменить</button>
                 </div>
@@ -439,9 +478,10 @@
                 <button id="speechReloadWorkspace" type="button" hidden>Открыть сохранённую речь</button>
                 <div class="speech-source" aria-live="polite">
                     <div class="speech-source-line"><span>Выбранный слой</span><strong id="speechLayerName">Нет выбранного слоя</strong></div>
-                    <div class="speech-source-line"><span>Исходное видео</span><span id="speechSourceName">—</span></div>
+                    <div class="speech-source-line"><span>Исходный файл</span><span id="speechSourceName">—</span></div>
                 </div>
                 <p id="speechSelectionNote" class="hint speech-selection-note" role="status" aria-live="polite">Проверяю источник речи…</p>
+                <p id="speechPrerequisite" class="hint" role="status" hidden></p>
                 <div class="speech-recognition">
                     <div class="speech-recognition-language">
                         <label for="speechRecognitionLanguage">Язык речи</label>
@@ -449,12 +489,12 @@
                             <option value="">Выберите язык</option><option value="ru">Русский</option><option value="en">English</option>
                         </select>
                     </div>
-                    <button id="speechRecognizeButton" class="button primary" type="button">Распознать речь локально</button>
+                    <button id="speechRecognizeButton" class="button primary" type="button" disabled>Распознать речь локально</button>
                 </div>
                 <label for="speechTranscript">Расшифровка</label>
                 <textarea id="speechTranscript" rows="5" spellcheck="true" placeholder="Вставьте точный текст или распознайте речь локально…"></textarea>
                 <div class="speech-text-meta"><span id="speechCharCount">0 символов</span></div>
-                <button id="speechSyncButton" class="button secondary speech-main-action" type="button">Синхронизировать по тексту</button>
+                <button id="speechSyncButton" class="button secondary speech-main-action" type="button" disabled>Синхронизировать по тексту</button>
                 <div id="speechStatus" class="status info speech-status" role="status" aria-live="polite" tabindex="-1">Выберите язык для распознавания или вставьте готовый текст.</div>
                 <div id="speechProgressWrap" class="speech-progress-wrap" hidden>
                     <progress id="speechProgress" max="100" value="0"></progress>
@@ -478,12 +518,12 @@
             <div class="cap-workspace">
                 <div class="cap-settings">
                     <label>Источник таймкодов
-                        <select id="capSource"><option value="speech">Синхронизация речи этой композиции</option><option value="file">Файл SRT, VTT или CSV</option></select>
+                        <select id="capSource"><option value="speech">Речь выбранного слоя · видео, WAV, MP3</option><option value="file">Файл SRT, VTT или CSV</option></select>
                     </label>
                     <div id="capImport" hidden><label for="capFile">Выберите файл или перетащите его сюда</label>
                         <input id="capFile" type="file" accept=".srt,.vtt,.csv"><p class="hint">CSV в UTF-8: start,end,text. Время в секундах от начала композиции.</p></div>
                     <div class="cap-grid"><label>Разбивка<select id="capMode"><option value="phrase">Фразы</option><option value="word">По одному слову</option><option value="active">Подсветка активного слова</option><option value="split">Слова строки отдельными слоями</option></select></label>
-                    <label>Диапазон<select id="capRange"><option value="all">Длительность ролика</option><option value="work">Рабочая область AE</option></select></label></div>
+                    <label>Диапазон<select id="capRange"><option value="all">Длительность слоя</option><option value="work">Рабочая область AE</option></select></label></div>
                     <details class="cap-settings-group"><summary>Строки и словарь</summary>
                         <div class="cap-grid"><label id="capWidthSetting">Символов в строке<input id="capWidth" type="number" value="24" min="4" max="100"></label>
                             <label id="capAllaWidthSetting" hidden>Ширина блока, % кадра<input id="capAllaWidth" type="number" value="48" min="25" max="75"></label>
@@ -518,6 +558,7 @@
                             <label>Высота от верха, %<input id="capY" type="number" min="5" max="95" value="80"></label>
                             <label>Анимация<select id="capAnimation"><option value="static">Без анимации</option><option value="fade">Плавное появление</option><option value="slide">Сдвиг снизу</option><option value="pop">Увеличение</option><option value="elena">По буквам · Елена</option><option value="alla">По буквам · Алла</option></select></label>
                             <label>Цвет подложки<input id="capBackground" type="color" value="#191919"></label>
+                            <label>Скругление, px<input id="capRoundness" type="number" min="0" max="200" value="8"></label>
                         </div>
                         <div class="cap-checks">
                             <label class="cap-check"><input id="capBox" type="checkbox"><span>Подложка</span></label>
@@ -733,6 +774,7 @@
     <script src="./js/diagnostics.js"></script>
     <script src="./js/cep-bridge.js"></script>
     <script src="./js/panel.js"></script>
+    <script src="./js/desktop-cli.js"></script>
     <script src="./js/launcher.js"></script>
     <script src="./js/speech-layer.js"></script>
     <script src="./js/speech.js"></script>
@@ -745,6 +787,8 @@
     <script src="./js/reference-learning.js"></script>
     <script src="./js/client-styles.js"></script>
     <script src="./js/editing-profile.js"></script>
+    <script src="./js/chat-controls.js"></script>
+    <script src="./js/assembly-queue.js"></script>
     <script src="./js/auto-studio.js"></script>
 </body>
 </html>

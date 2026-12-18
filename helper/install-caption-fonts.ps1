@@ -29,7 +29,10 @@ $systemFonts = Get-ItemProperty -LiteralPath $systemRegistry
 $changed = $false
 foreach ($entry in $faces.GetEnumerator()) {
     $existing = $userFonts.PSObject.Properties[$entry.Key].Value
-    if (-not $existing) {
+    if ($existing -and -not [IO.Path]::IsPathRooted($existing)) {
+        $existing = Join-Path $fontFolder $existing
+    }
+    if (-not $existing -or -not (Test-Path -LiteralPath $existing -PathType Leaf)) {
         $systemFont = $systemFonts.PSObject.Properties[$entry.Key].Value
         if ($systemFont) {
             if (-not [IO.Path]::IsPathRooted($systemFont)) { $systemFont = Join-Path $env:WINDIR "Fonts\$systemFont" }
@@ -38,10 +41,14 @@ foreach ($entry in $faces.GetEnumerator()) {
     }
     if ($existing -and (Test-Path -LiteralPath $existing -PathType Leaf)) { continue }
 
-    $source = Join-Path $PanelPath "fonts\$($entry.Value)"
+    # Register only the packaged font, never a different user file with a matching name.
+    $source = Join-Path $PSScriptRoot "..\extension\AI-BRoll-Assistant\fonts\$($entry.Value)"
     $target = Join-Path $fontFolder $entry.Value
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
         Copy-Item -LiteralPath $source -Destination $target
+    } elseif ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+        Write-Warning "Preserved an existing font file. Check the face in AE: $($entry.Value)"
+        continue
     }
     if ([CaptionFontRegistration]::AddFontResource($target) -lt 1) {
         throw "Windows could not register the font $target."

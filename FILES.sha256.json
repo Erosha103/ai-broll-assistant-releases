@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "buildId": "windows-2026-12-17",
+  "buildId": "windows-2026-12-18-r1",
   "files": [
     {
       "path": ".agents/skills/ae-broll-compatibility/SKILL.md",
@@ -19,33 +19,38 @@
     },
     {
       "path": "AGENTS.md",
-      "bytes": 1550,
-      "sha256": "e6a27650bd125dbe685d80b8a817d87aab6f50801391539bc7801088841a59a1"
+      "bytes": 2425,
+      "sha256": "ad855000bf22580c9b9d960821e43592a5e8c64d322a0e7e96dec085be6c3293"
     },
     {
       "path": "BUILD-REPORT.md",
-      "bytes": 4801,
-      "sha256": "65c33ceaf9dc5e68d795ad4c6f9aaad1c671e82f12c64801739fa8ad8131fdcd"
+      "bytes": 6379,
+      "sha256": "ab6846e9f24d95ec9c611d56e3de42046303641440a0125481bacd6a7baf9283"
     },
     {
       "path": "INSTALL-FROM-GITHUB.md",
-      "bytes": 4764,
-      "sha256": "703e1b30dfdc39d65ae99b3f0151f913e902708e5afaa1565ba574dc71126a01"
+      "bytes": 9568,
+      "sha256": "fb4b1a427f298aa3db8f94277d6ff709a4b1594b18a0f50aa7c6050f22e31d2e"
     },
     {
       "path": "INSTALL-WITH-CODEX.md",
-      "bytes": 11289,
-      "sha256": "6946fce53bc52d3486abd6a0783e9115e47d997beec5508bb3269e6aa9cda6f0"
+      "bytes": 12750,
+      "sha256": "8d2b75c1247c6cd24e5ded496b4554cbe2a19a525782cdfbd4b5269942bee1dc"
     },
     {
       "path": "PROMPT-FOR-CODEX.txt",
-      "bytes": 4726,
-      "sha256": "c59be4216a4829f34169b027edfd448085142bdb9f1b23f021865f7d8a1b4b4f"
+      "bytes": 6775,
+      "sha256": "3beb213bca6660f65f28c91451da750e872ebb8e923ad1a4340a0a4283d11a88"
     },
     {
       "path": "README.md",
-      "bytes": 3552,
-      "sha256": "5ffea25342d5131c57038fbe104754f0bffd2783f0ebc07515b5b144a3719384"
+      "bytes": 6218,
+      "sha256": "6fa40a22f2b0b4e951c1d9dffd5ce1766a43305275dae4e8867ebd8dd0d08da6"
+    },
+    {
+      "path": "backup-editor-data.ps1",
+      "bytes": 3992,
+      "sha256": "b4ccc08a203224ec93a4a806c66131e198ae26e781c74bcefe0e52166da88762"
     },
     {
       "path": "check-environment.cjs",
@@ -54,8 +59,8 @@
     },
     {
       "path": "docs/CURRENT-HANDOFF-RU.md",
-      "bytes": 27345,
-      "sha256": "562ee1c09cd365a3a0ad9f668ea5439716bb25afe3de78a35db747f72bd979c0"
+      "bytes": 49878,
+      "sha256": "8d9ac7221f9e1ade48327c97ec5e67503cc921c275f2564fad3e822ec59bf2e3"
     },
     {
       "path": "docs/INSTALL-WINDOWS.md",
@@ -69,8 +74,8 @@
     },
     {
       "path": "docs/TESTING.md",
-      "bytes": 2245,
-      "sha256": "a2645262268a8fc6909eb1da5ab02cf6fc415b139c2810013a043a4e7dbaf311"
+      "bytes": 5425,
+      "sha256": "80f460954c56eed161db99cb8279ceceb48d11741c9cd6964a228ef8219bcb45"
     },
     {
       "path": "docs/WINDOWS-COMPATIBILITY.md",
@@ -79,8 +84,8 @@
     },
     {
       "path": "docs/captions-ru.md",
-      "bytes": 12651,
-      "sha256": "48c97cf68b7abc562fe61c27550e54d23f0acf741b6ef73de2a29c5e0dee37e7"
+      "bytes": 14357,
+      "sha256": "b6f32d6ff53a35edb978285534d4ed4e1e0abc28d2e064a94dc7e8bc6ce3718c"
     },
     {
       "path": "docs/client-styles-ru.md",
@@ -124,13 +129,13 @@
     },
     {
       "path": "extension/AI-BRoll-Assistant/css/auto-studio.css",
-      "bytes": 3308,
-      "sha256": "4f45685a84de9571d75edc4c70e1d7593a28cf13eafff84903a485cc24af64df"
+      "bytes": 6102,
+      "sha256": "7bb9e4934cb882c003f3b3899140ae3873b0bbfa85d594acacbe5bf3bc7e1c9f"
     },
     {
       "path": "extension/AI-BRoll-Assistant/css/panel.css",
-      "bytes": 38128,
-      "sha256": "a7a7ec693a91ce6d0b7672c236e0a0f8506b510d43610efd3714349df055c1a6"
+      "bytes": 38139,
+      "sha256": "d7ca7c896865e002d29cd42b897ade208fa7daa5643caa15060704268a6d1aea"
     },
     {
       "path": "extension/AI-BRoll-Assistant/fonts/Montserrat-MediumItalic.ttf",
@@ -149,43 +154,58 @@
     },
     {
       "path": "extension/AI-BRoll-Assistant/index.html",
-      "bytes": 67471,
-      "sha256": "43395c36290a089ad2e0d9b1ff66be578ce37318a7f9d3d610bfa80879b71322"
+      "bytes": 70931,
+      "sha256": "e8b62ea33419e5792e14514ae346180740ea7c153ae88acef1264f3325f76a7e"
+    },
+    {
+      "path": "extension/AI-BRoll-Assistant/js/assembly-queue.js",
+      "bytes": 3854,
+      "sha256": "cf1e52062fa646bb81afa18f5f2ac9aa5e1513e873bc8c3649b18f8e2e8e077f"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/auto-studio.js",
-      "bytes": 28769,
-      "sha256": "fc8ec8f5fbbe8e3b21fa0a78802570dd0f740cfa82bcf77e1936f03b86a86f30"
+      "bytes": 68913,
+      "sha256": "e82522f2e2eedf9b57d8de83673b2710212573aaf6df5715e0c0f79d46531179"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/broll.js",
-      "bytes": 268649,
-      "sha256": "016fb7e5c3b5cebc2177bb7f40e05e9b52ef0e7ab9f951b33118192417b88cfa"
+      "bytes": 270883,
+      "sha256": "c06a8728c6ae73fdcfd88e6d05970a42107aa089259a3d5f4a0bfb71ac885a9b"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/caption-document.js",
-      "bytes": 38036,
-      "sha256": "1142dcb86acfad020f92fcb5293c704af4ef5723125821b4b434c83679e97986"
+      "bytes": 40249,
+      "sha256": "f4a7e1fdfbea990b812f64090ff2ce46b405077531c786f7d9e19dc634f161c4"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/captions.js",
-      "bytes": 47508,
-      "sha256": "76882a6098d730ee1c8a0792cc2f46aa676318f20697316d66ef0b9916d565be"
+      "bytes": 56647,
+      "sha256": "8c02d29d2886bb174cafc80894123355c00a7bf0cf7a281c0eee609ddeff154f"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/cep-bridge.js",
-      "bytes": 16860,
-      "sha256": "b1f0d08bc2180b4da808427e4ba8cbe0ac80499051f3100063b4cb237de8eac0"
+      "bytes": 19142,
+      "sha256": "3f9a18349a570ae95c7dfe299d7227c3816d2838c0a4d4eeb2d5cc5c1bc9d4a1"
+    },
+    {
+      "path": "extension/AI-BRoll-Assistant/js/chat-controls.js",
+      "bytes": 7935,
+      "sha256": "abd38bdfa3fdf1ad782461d7439905b883348a33bb5130ccce989637453ab3b8"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/client-styles.js",
-      "bytes": 31428,
-      "sha256": "d4ad2b6d672c9f50994f15cc4a68ac4fecb99fce6bcbc38943ee719db7589719"
+      "bytes": 33378,
+      "sha256": "34a20b5b16c005e54738a6fb98da84c94e44b8582ba96ddacfc3eb9bff8a3f75"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/daily-log.js",
-      "bytes": 19275,
-      "sha256": "f1d7a66491edd99f3e942061af770bfd9615314fc8a922337ba4fb6f11dcf1cc"
+      "bytes": 20434,
+      "sha256": "3c32f60146b0dfd63e37e7fea85b3c4ddac1d4c85e33fa223ee40a8e2f2ce6d2"
+    },
+    {
+      "path": "extension/AI-BRoll-Assistant/js/desktop-cli.js",
+      "bytes": 1802,
+      "sha256": "631d9869525412b3f0e601001e37a8a90e03334e94fa3b69f8e23c119e36b838"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/diagnostics-zip.js",
@@ -208,19 +228,24 @@
       "sha256": "735113c24e5f6b99000ae99b673bfe0b6ad89eaf296ea6f915db1b818b9933bf"
     },
     {
+      "path": "extension/AI-BRoll-Assistant/js/helper-http-worker.js",
+      "bytes": 854,
+      "sha256": "96dbded02005e7db072ab8647b442a46569b8bc84716924810ea703cc5c07bb7"
+    },
+    {
       "path": "extension/AI-BRoll-Assistant/js/launcher.js",
-      "bytes": 30228,
-      "sha256": "7565555b2db7eb17dcce55fbc7bc82333e4f22ba13e44000675511706aa1e12a"
+      "bytes": 33218,
+      "sha256": "d88dbc8124e97cbb56f74b1ef9fdd84df0df459f56bed5775402b08dd15d2931"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/motion.js",
-      "bytes": 34717,
-      "sha256": "f08d604d7d492bbf3486ebdc3de6fa166eb7cbdeb677686d1d526e98d0cb7e1c"
+      "bytes": 35225,
+      "sha256": "cbcff5e18515f73e5bceea5986971a87242c963d5618fe9843a5b89d1d0566f9"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/panel.js",
-      "bytes": 11585,
-      "sha256": "c2569c952bf1fc19bbe485ad35b15cfcb36bb1a8d232198a54d7283c9394b5ed"
+      "bytes": 15344,
+      "sha256": "bf9b94496bc80a219d3f2ee3bdadbfc308c330c52ce4e306b78c458292f101af"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/reference-learning.js",
@@ -229,18 +254,18 @@
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/speech-layer.js",
-      "bytes": 3665,
-      "sha256": "85ffabbd9f0b7e5cd176702494cabeadc6eee85d3d8c6c8393bcb2dda6c9be84"
+      "bytes": 5238,
+      "sha256": "b064e559ee8f8af285b3107ef531f6b38b699cbd64ef3c4b625d4758d5c656e4"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/speech-speed.js",
-      "bytes": 11117,
-      "sha256": "9065b590833820caa3af50385c2ddc13325534b33b414d3ec7d10d8d27ae2bdd"
+      "bytes": 11543,
+      "sha256": "ac046cb332d4221ca80c037e503eb423651d2a7b02e37cf80e06f9e20bb8ae4c"
     },
     {
       "path": "extension/AI-BRoll-Assistant/js/speech.js",
-      "bytes": 72495,
-      "sha256": "586aa059f3460aaefe4525e5f46ada470d4ae479f63c9a9f8fac6d7a1aa60552"
+      "bytes": 86348,
+      "sha256": "cb687e7f69c33b2814858d9408e76588696d03d7372e4fb63554f7b0d79cd187"
     },
     {
       "path": "extension/AI-BRoll-Assistant/jsx/bootstrap.jsx",
@@ -249,18 +274,23 @@
     },
     {
       "path": "extension/AI-BRoll-Assistant/jsx/host.jsx",
-      "bytes": 208744,
-      "sha256": "2d535b0d0bb9584a6750895ff5836f932a9ae9e614f1f6948e9fd3af0bd7e1f5"
+      "bytes": 246933,
+      "sha256": "939613cf523664c61aff939449bfab70a5db55995229e0f541082ebf319f7429"
     },
     {
       "path": "extension/AI-BRoll-Assistant/jsx/motion.jsx",
-      "bytes": 76451,
-      "sha256": "6093844f6ef1c423833f2cff06da5322035ef6610a05d3f6fbe8f36ef40c61f6"
+      "bytes": 76483,
+      "sha256": "15bef541029d6dcf027fec4caccccb5ccddf48d2138063b1174616478849864e"
+    },
+    {
+      "path": "helper/assembly-scheduler.js",
+      "bytes": 4405,
+      "sha256": "b3484705550de6c0227cd74a7e80ee5771415cc64a26115fccf6d44c9d188861"
     },
     {
       "path": "helper/auto-studio.js",
-      "bytes": 10283,
-      "sha256": "8058724a30665ae0df8cce56e5e7f12fe418481180d590d929c0debcd6b46190"
+      "bytes": 10700,
+      "sha256": "1690a8ff961593cf6840be65092ec0b237f2e69b3f702abfb04c08cfcca0eb07"
     },
     {
       "path": "helper/broll-coverage.js",
@@ -279,13 +309,13 @@
     },
     {
       "path": "helper/broll-plan-contract.js",
-      "bytes": 22288,
-      "sha256": "64f297f2d9a0ea1d18cd8bf25eb42a0b61e0f2ab4045db7e99d469ce5de7d53e"
+      "bytes": 22626,
+      "sha256": "4065d7ad868137f15a5cdff2a66e277ba467598fa9557631ae92af75b4b04a6c"
     },
     {
       "path": "helper/broll-plan-service.js",
-      "bytes": 137203,
-      "sha256": "9c7fd8e38a5fa2b8111f2d538f2dea1e44f489bff5b1b8663336e446b636a706"
+      "bytes": 137881,
+      "sha256": "cc54f6ab503590788af8ec1a37d03e4476f84ad7d59262e75148d69fa0fda14b"
     },
     {
       "path": "helper/broll-plan-store.js",
@@ -306,6 +336,11 @@
       "path": "helper/broll-unified-contract.js",
       "bytes": 16858,
       "sha256": "fa89876c22cb425d61dcd97d6204d4fbd39c5dc69e9c28b6705dbf89292ee02d"
+    },
+    {
+      "path": "helper/chat-commands.js",
+      "bytes": 20804,
+      "sha256": "c570a5eaf383177e5c1a8b07b5a5b2975bbbb50b41ccc8bd60115c328e6bf812"
     },
     {
       "path": "helper/client-media-plan-operations.js",
@@ -344,13 +379,13 @@
     },
     {
       "path": "helper/codex-app-server.js",
-      "bytes": 68507,
-      "sha256": "6fb81cc5024c57f9c02926000e1bbdd0198f93ddca3845a1655d87327fce70ad"
+      "bytes": 71230,
+      "sha256": "af6e15d9bb683fc57ba9958f5994d71d7141239f2790dbeef7b93c92cfd7fa6d"
     },
     {
       "path": "helper/codex-contract.js",
-      "bytes": 18173,
-      "sha256": "d57a43dbe0302afe4100ed5772e099c5d6c1482d4984a904bf7c7745a903239f"
+      "bytes": 18428,
+      "sha256": "2c298c19ebffe65e8d493dc1c6c4a8e3aab2bcabe3665026a30443b65b6dcf1a"
     },
     {
       "path": "helper/codex-images.js",
@@ -378,6 +413,11 @@
       "sha256": "b2ede8b30d09ff47531acfbc1fe8f3e4c5454cbc16c8610640a3ce0d886cdd4c"
     },
     {
+      "path": "helper/dictation-audio.js",
+      "bytes": 1143,
+      "sha256": "3b78ffc8c5b23200ea509be94740c0615e974f4f4bd67acd7d85804e9a3a1fb6"
+    },
+    {
       "path": "helper/download.js",
       "bytes": 13261,
       "sha256": "08f085d2735148dd98e42328bb742466df321d67baf9f15b52c8773a1f7453c5"
@@ -399,13 +439,13 @@
     },
     {
       "path": "helper/install-caption-fonts.ps1",
-      "bytes": 2396,
-      "sha256": "9a776474f3e185ea74c8035911060544e16f9cf37a306423a76556e8bd0b0a39"
+      "bytes": 2918,
+      "sha256": "fdefdf7b5b68e1063f96877e12c4e80c1bea96381631c1d6589263b8d90931f1"
     },
     {
       "path": "helper/install-panel.ps1",
-      "bytes": 1886,
-      "sha256": "7a8418b0fe602af75eabb807aa4ad987f6154fd3cf84fd3d67266c45f81f05fc"
+      "bytes": 2651,
+      "sha256": "8a00b7cea263c438688dc26412008c1ec3588be0b7c8653d5e18367fc77b2594"
     },
     {
       "path": "helper/login-codex.ps1",
@@ -519,8 +559,8 @@
     },
     {
       "path": "helper/pinterest-browser.js",
-      "bytes": 20378,
-      "sha256": "91663514c5ab2d03cd5bb1205d80c28904e6ed851641a0b173baec71700fb5c5"
+      "bytes": 20971,
+      "sha256": "7d257b854d10e9db14416e78d4ef0d80c1bc6364f3a44b90430059c7d68971de"
     },
     {
       "path": "helper/pinterest-photo-service.js",
@@ -559,18 +599,18 @@
     },
     {
       "path": "helper/server.js",
-      "bytes": 45450,
-      "sha256": "3de3528903ec1612465b82880b07e838b3472345e965c73cc05f0d21017dd219"
+      "bytes": 45822,
+      "sha256": "29eac5ee85c022e7eee15c1dda29a0c3dfb303b931128d7832c828e7dde1bf83"
     },
     {
       "path": "helper/speech-service.js",
-      "bytes": 40010,
-      "sha256": "a566718ba88ae401cacbb55db5ba5261d49298cd42b475713ee9cbb387c81c55"
+      "bytes": 40925,
+      "sha256": "0ad4565c356ffe86b06ab3bad22a466b2bd46b59021ec40b7f63493e4837c397"
     },
     {
       "path": "helper/speech-speed-service.js",
-      "bytes": 8568,
-      "sha256": "9c56d052850363c93a41d49e369c4e8f8629b3dd17bba87826d799fce0318045"
+      "bytes": 8724,
+      "sha256": "85afd74d01e8922834be55c3141e4f96fa93538bc25406b46491008f55144f3a"
     },
     {
       "path": "helper/speech-workspace-store.js",
@@ -579,18 +619,23 @@
     },
     {
       "path": "helper/speech/align.py",
-      "bytes": 20730,
-      "sha256": "4f0c7a68e11df4ca582a5f2a0f961234beea2e873f0c3380c5570864e91a6996"
+      "bytes": 20700,
+      "sha256": "b78c311d005941199560e440458dcd0855079b943a399c9b79c29002d2982bae"
     },
     {
       "path": "helper/speech/alignment_core.py",
-      "bytes": 10046,
-      "sha256": "f7e495b5ff8cb1b4f618eee56a1569796956cd14040c6437cd035279f2f44864"
+      "bytes": 12783,
+      "sha256": "c3527d607d8e3cc844cee27b80975b82d72e53ee02560086406127c9f60fe3ac"
     },
     {
       "path": "helper/speech/english_text.py",
       "bytes": 6635,
       "sha256": "155c85cc1c1cc7c1d5a63b551624bc94d682684191dd8302ab910f1ffc4425d6"
+    },
+    {
+      "path": "helper/speech/microphone.py",
+      "bytes": 3564,
+      "sha256": "77fa36dd634378f74838ddecbdbcf9a9df94c32600a270483e39e49f00e3ec75"
     },
     {
       "path": "helper/speech/prepare-model.py",
@@ -599,18 +644,18 @@
     },
     {
       "path": "helper/speech/recognize.py",
-      "bytes": 5827,
-      "sha256": "894d61b48668915b9b7102236145c68a0ef4864caaf68411905ff45939cdc422"
+      "bytes": 6663,
+      "sha256": "1984fb8a7427caeadfa59eb6ecf0d47adec5a094bf96f81b3dba765852a34838"
     },
     {
       "path": "helper/speech/reference.py",
-      "bytes": 849,
-      "sha256": "bf85a64bf66c7d3dc601172ad9d2fa449771039944500bd80ea6901ae0e1ff24"
+      "bytes": 1409,
+      "sha256": "0c653c4e540efc64a98eb6c21481716d68df5501e11b11650a51d819a38d26ba"
     },
     {
       "path": "helper/speech/requirements.txt",
-      "bytes": 194,
-      "sha256": "033ead5fb03aa0cbde255e54eb565dacbb4d72c9269445406d36447faa44ea41"
+      "bytes": 292,
+      "sha256": "eb7d05d09e981517466347deca825260d14211f66caf177937ba563a8d91eac5"
     },
     {
       "path": "helper/start-helper.ps1",
@@ -620,7 +665,7 @@
     {
       "path": "helper/trends-mcp.js",
       "bytes": 8958,
-      "sha256": "f6351fba1e4fe46eb3eeca7a61e9db9591d7c78a43c16e52697594c842e135bb"
+      "sha256": "12e1dd04bb1cd48f5ac27193b1cfd9f3d895f597a384c9d17d1a0a8ada1fc30b"
     },
     {
       "path": "helper/trends-media-assets.js",
@@ -634,8 +679,8 @@
     },
     {
       "path": "helper/web-broll-service.js",
-      "bytes": 55428,
-      "sha256": "e73a11c4f2333855a667bb8c39f3443ee1f12f6e19e88da4c46c9a05ce94e361"
+      "bytes": 55916,
+      "sha256": "ab3cb11ced11b49c0b29192a3a68f36cf3dd6c93076dc09d9ddafb7443a0187e"
     },
     {
       "path": "helper/web-capture.js",
@@ -679,8 +724,8 @@
     },
     {
       "path": "install-windows.ps1",
-      "bytes": 11311,
-      "sha256": "f106e2dd20ae86fa02c605bafc86b7df258de3a89531f914b757c098280d9aa1"
+      "bytes": 11817,
+      "sha256": "cf32d39a3e7ceb0050c7938980b24efb4fd1f13615e111394414ed805ff69b56"
     },
     {
       "path": "project-config.example.json",

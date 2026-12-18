@@ -233,7 +233,16 @@ function sourceRuntimeSignature(runtime, model) {
   if (!binary) {
     try { const stat = fs.statSync(runtime.launch.path); binary = { size: stat.size, modified: stat.mtimeMs }; } catch (_) {}
   }
-  return digest({ model: model || runtime.defaultModel || "default", binary, sourceProtocol: "web-search-1.0",
+  // A repaired native tool dispatcher can restore search even if codex.exe
+  // did not change. Leave WSL and legacy signatures untouched.
+  let dispatcher;
+  if (!runtime.binaryFingerprint && runtime.launch?.path) {
+    try {
+      const stat = fs.statSync(path.join(path.dirname(runtime.launch.path), "codex-code-mode-host.exe"));
+      if (stat.isFile()) dispatcher = { size: stat.size, modified: stat.mtimeMs };
+    } catch (_) {}
+  }
+  return digest({ model: model || runtime.defaultModel || "default", binary, ...(dispatcher ? { dispatcher } : {}), sourceProtocol: "web-search-1.0",
     ...(runtime.searchRuntimeVersion ? { searchRuntimeVersion: runtime.searchRuntimeVersion } : {}) });
 }
 async function rememberSourceSearchFailure(runtime, model, result, availabilityFile = DEFAULT_AVAILABILITY_FILE) {

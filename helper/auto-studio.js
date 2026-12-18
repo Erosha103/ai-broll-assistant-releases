@@ -1,7 +1,6 @@
 "use strict";
 
-const fs = require("node:fs/promises");
-const os = require("node:os");
+const dictation = require("./dictation-audio");
 const path = require("node:path");
 const { MotionError, conforms } = require("./motion-contract");
 const { defaultRuntime } = require("./motion-service");
@@ -17,8 +16,9 @@ const schema={type:"object",properties:fields,additionalProperties:false,require
 function fail(message){throw new MotionError("AUTO_STUDIO",message);}
 
 async function command(data, factory=defaultRuntime) {
-  if (!data || typeof data.request!=="string" || !data.request.trim() || data.request.length>1800 ||
-      !Array.isArray(data.cards) || !Array.isArray(data.presets) || JSON.stringify(data).length>32000)
+  if(data?.protocol==="edit-batch-v1")return require("./chat-commands").proposeBatch(data,factory);
+  if (!data || typeof data.request!=="string" || !data.request.trim() || data.request.length>dictation.MAX_TEXT ||
+      !Array.isArray(data.cards) || !Array.isArray(data.presets) || JSON.stringify(data).length>32000+dictation.MAX_TEXT)
     fail("Сократите запрос или укажите номер карточки.");
   const settings=await require("./edit-models").preference(data.settings,"low");
   const prompt=[
@@ -46,35 +46,43 @@ async function command(data, factory=defaultRuntime) {
   } finally {if(runtime)await runtime.close();}
 }
 
-// The panel sends mono PCM, never file paths, executable arguments or containers.
-async function voice(body, run=runProcess) {
-  if(typeof body?.pcm!=="string" || body.pcm.length>1280000 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(body.pcm))
+// Old panels omit the provider. They must never upload speech implicitly.
+async function voice(body, run=runProcess, factory=defaultRuntime) {
+  const provider=body?.provider ?? "local";
+  if(!["local","codex"].includes(provider) || typeof body?.pcm!=="string" ||
+      body.pcm.length>dictation.MAX_BASE64 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(body.pcm))
     fail("Проверьте запись микрофона.");
   const audio=Buffer.from(body.pcm,"base64");
-  if(audio.length<8000 || audio.length>960000 || audio.length%2 || audio.toString("base64")!==body.pcm)
-    fail("Запишите от 0,25 до 30 секунд речи.");
-  const wav=Buffer.alloc(44+audio.length);
-  wav.write("RIFF");wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);
-  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
-  wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);
-  wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write("data",36);
-  wav.writeUInt32LE(audio.length,40);audio.copy(wav,44);
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"aibroll-mic-"));
+  if(!dictation.validPcm(audio) || audio.toString("base64")!==body.pcm)
+    fail("Запишите от 0,25 секунды до 3 минут речи.");
+  let runtime;
   try {
-    const audioFile=path.join(dir,"voice.wav");
-    await fs.writeFile(audioFile,wav,{flag:"wx",mode:0o600});
-    const python=process.env.AIBROLL_PYTHON||path.join(__dirname,".venv","Scripts","python.exe");
-    const result=await run(python,["-B",path.join(__dirname,"speech","reference.py"),audioFile,String(audio.length/32000)],
-      {timeoutMs:120000,maxStdoutBytes:256*1024});
-    if(result.code)fail("Локальный Whisper недоступен. Введите правку текстом.");
-    const words=JSON.parse(result.stdout).words;
-    const text=words.map(word=>word.text).join(" ").trim();
+    let result;
+    if(provider==="codex"){
+      runtime=await factory({idleTimeoutMs:240000});
+      const reply=await runtime.transcribePcm(audio);
+      if(reply.status!=="completed")throw Error("incomplete");
+      result=JSON.parse(reply.finalText);
+    }else{
+      const python=process.env.AIBROLL_PYTHON||path.join(__dirname,".venv","Scripts","python.exe");
+      const reply=await run(python,["-B",path.join(__dirname,"speech","reference.py"),"--dictation-pcm"],
+        {input:audio,timeoutMs:360000,maxStdoutBytes:256*1024});
+      if(reply.code)fail("Локальный Whisper недоступен. Проверьте установку распознавания.");
+      result=JSON.parse(reply.stdout);
+    }
+    if(typeof result?.text!=="string")throw Error("invalid transcript");
+    const text=result.text.trim();
     if(!text)fail("Не удалось разобрать речь. Попробуйте сказать ближе к микрофону.");
+    if(text.length>dictation.MAX_TEXT)fail("Расшифровка слишком длинная. Разделите правку на части.");
     return {text};
   }catch(error){
     if(error instanceof MotionError)throw error;
+    if(provider==="codex")fail("Codex не вернул расшифровку. Проверьте подключение и поддержку аудио или выберите локальный Whisper. Повторной отправки не было.");
     fail("Ошибка распознавания. Проверьте установку Whisper Turbo.");
-  }finally{await fs.rm(dir,{recursive:true,force:true});}
+  }finally{
+    audio.fill(0);
+    if(runtime)await runtime.close();
+  }
 }
 
 let pending=false;

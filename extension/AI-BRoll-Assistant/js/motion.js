@@ -131,6 +131,7 @@
             field("status").textContent = message;
             field("status").className = "status " + (kind || "info");
             statusKind = kind || "";
+            if(kind==="loading" && job?.indicator)job.indicator.stage(message);
             if(kind==="loading" && job?.progress && !job.stopped)job.progress(message);
         }
         function hideReview() {
@@ -313,6 +314,7 @@
             if (mode === "create" && !draft) return;
             if (!currentSpec.begin()) return;
             var active = job = { id: jobId(), cardId: currentSpec.sceneId, mode:modeField.value, remote: false, stopped: false, progress:automatic?.progress };
+            active.indicator=window.AIBrollActivity?.motion();
             controls();
             try {
                 var film=(mode==="idea" || mode==="create") && currentSpec.film && currentSpec.film();
@@ -410,6 +412,7 @@
                 if(split){payload.split=true;payload.presenter=live.presenter;}
                 if (active.mode !== "off" && !active.checkId)
                     throw new Error("Helper не подготовил сеанс самопроверки. Обновите Helper для этой панели.");
+                if(automatic?.advance)await automatic.advance("render");
                 var beforeApply=await freshContext(filmRequest);
                 requireTarget(beforeApply, currentSpec);
                 checkStopped(active);
@@ -447,6 +450,8 @@
                     var latest = await freshContext();
                     if (matches(latest, currentSpec.target)) setScene(sceneIn(latest, currentSpec));
                 } catch (_) { /* Leave last confirmed AE state visible. */ }
+                active.indicator?.end(statusKind==="error"?"error":active.stopped?"idle":"done",
+                    active.stopped?"Motion остановлен":statusKind==="error"?"Ошибка Motion · проверьте карточку":"Motion · "+field("status").textContent);
                 job = null;
                 controls();
                 currentSpec.end();

@@ -11,7 +11,23 @@ if ($majorVersion -lt 20) { throw 'Node.js 20 or newer is required.' }
 $targetRoot = Join-Path $env:APPDATA 'Adobe\CEP\extensions'
 $panelTarget = Join-Path $targetRoot 'AI-BRoll-Assistant'
 New-Item -ItemType Directory -Path $panelTarget -Force | Out-Null
-Copy-Item -Path (Join-Path $panelSource '*') -Destination $panelTarget -Recurse -Force
+foreach ($entry in Get-ChildItem -LiteralPath $panelSource) {
+    if ($entry.Name -ne 'fonts') {
+        Copy-Item -LiteralPath $entry.FullName -Destination $panelTarget -Recurse -Force
+    }
+}
+$fontTarget = Join-Path $panelTarget 'fonts'
+New-Item -ItemType Directory -Path $fontTarget -Force | Out-Null
+foreach ($font in Get-ChildItem -LiteralPath (Join-Path $panelSource 'fonts') -File) {
+    $destination = Join-Path $fontTarget $font.Name
+    if ($font.Extension -in '.ttf','.otf' -and (Test-Path -LiteralPath $destination -PathType Leaf)) {
+        if ((Get-FileHash -LiteralPath $destination).Hash -ne (Get-FileHash -LiteralPath $font.FullName).Hash) {
+            Write-Warning "Preserved different existing panel font: $($font.Name)"
+        }
+        continue
+    }
+    Copy-Item -LiteralPath $font.FullName -Destination $destination -Force
+}
 & (Join-Path $PSScriptRoot 'install-caption-fonts.ps1') -PanelPath $panelTarget
 
 # Only executable paths are stored here. Never put API keys or session tokens in this file.
